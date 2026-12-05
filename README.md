@@ -49,7 +49,7 @@ La descompilación / reconstrucción del código EU fue realizada por
 ![Gameplay USA — Eve en el bosque](docs/capturas/gameplay_usa_02.png)
 ![Gameplay USA — captura del usuario](docs/capturas/gameplay_usuario_01.png)
 
-Video de gameplay (USA, v1.2): `docs/capturas/gameplay_usa.mp4` y en la release v1.3.
+Video de gameplay (USA, v1.2): [🎮 Ver el video de gameplay](https://github.com/cristhiantey/SSSV-arm64/releases/download/v1.3/gameplay_usa.mp4) (también en la release v1.3 como `gameplay_usa.mp4`).
 
 ## Descargas (release v1.3)
 
