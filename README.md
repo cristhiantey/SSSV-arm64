@@ -63,10 +63,12 @@ Un solo APK, mismo paquete que la 1.2: se instala encima y los guardados se cons
 
 ## ROMs aceptadas (copia legítima del usuario, no incluida)
 
-| Versión | SHA-1 del ROM | Hash interno |
+| Versión | Idiomas | Frecuencia |
 |---|---|---|
-| USA 1.0 | `e5e09205aa743a9e5043a42df72adc379c746b0b` | — |
-| Europa (En/Fr/De/Es/It/Nl/Pt) | `23710541bb3394072740b0f0236a7cb1a7d41531` | `0x9113E8C8669617A4` |
+| 🇺🇸 USA 1.0 | Inglés | NTSC · 60 FPS |
+| 🇪🇺 Europa | En / Fr / De / Es / It / Nl / Pt | PAL · 50 FPS |
+
+> ⚠️ **La versión de Europa NO funciona actualmente.** Solo se ha probado la versión USA. La app valida tu ROM al importarla y te dice en pantalla si no es el dump correcto.
 
 ## Instalar
 
