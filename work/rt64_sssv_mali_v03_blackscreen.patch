@@ -1,0 +1,269 @@
+# rt64_sssv_mali_v03_blackscreen.patch — SSSV Android Mali v0.3 (auditoría pantalla negra)
+#
+# Aplica sobre el árbol con v0.1 + v0.2 + v0.3-features ya aplicados, con:
+#   cd upstream && git apply ../work/rt64_sssv_mali_v03_blackscreen.patch
+# (NO confundir con work/rt64_sssv_mali_v03.patch, que es el parche de
+# features v0.3 — preview mode, draw distance, texture quality — ya aplicado.)
+#
+# B1  loadUCodeGBI: máscara 0xFFFFF8 -> 0x3FFFFF8. Un G_LOAD_UCODE a mitad de
+#     display list trae direcciones KSEG0 virtuales (texto 0x8014F1D0, datos
+#     0x8015D710 para F3DEX; 0x8014E300/0x8015C750 para S2D). La máscara vieja
+#     dejaba el bit 0x80 y getGBIForUCode() indexaba RDRAM a +2 GB (fuera de
+#     la ventana de 512 MB): el hash nunca podía coincidir para el segundo
+#     ucode del frame y la lectura es un SIGSEGV latente. Con la máscara, la
+#     base de datos stock ya identifica los tres ucodes del ROM (verificado
+#     con harness: F3DEX fifo -> F3DEX_1_23, S2D fifo -> S2D_FIFO_A,
+#     S2D no-fifo -> S2D_A). Sin cambios en la base de datos.
+# B2  Fallback Unknown: re-identifica el ucode por su cadena de versión en
+#     CADA loadUCodeGBI (antes reutilizaba el GBI del primer ucode del task,
+#     así que el segundo ucode del frame se interpretaba con los handlers
+#     equivocados). Default S2D solo si el nombre es ilegible. Log con
+#     rate-limit (primeras 5 + cada 600).
+# B3  processDisplayLists: contador de opcodes desconocidos por lista, con
+#     resumen por stderr (rate-limit). RT64_LOG_PRINTF está compilado fuera
+#     en release, así que antes esto era invisible en game.log.
+#
+--- a/lib/rt64/src/hle/rt64_interpreter.cpp
++++ b/lib/rt64/src/hle/rt64_interpreter.cpp
+@@ -4,15 +4,81 @@
+ 
+ #include "rt64_interpreter.h"
+ 
++#include <algorithm>
++#include <array>
++#include <atomic>
+ #include <cassert>
+ #include <cstdio>
++#include <cstring>
++#include <string>
+ 
++#include "gbi/rt64_gbi_f3dex.h"
+ #include "gbi/rt64_gbi_rdp.h"
+ #include "gbi/rt64_gbi_s2d.h"
++#include "gbi/rt64_gbi_s2dex.h"
+ 
+ //#define DUMP_DISPLAY_LISTS
+ 
+ namespace RT64 {
++    // v0.3: identify a freshly loaded (text, data) ucode pair by the version
++    // string in its data segment. Same window and matching rules as
++    // main.cpp's read_ucode_name()/get_unknown_gbi_fallback(), but usable
++    // from the interpreter on EVERY loadUCodeGBI call: the game switches
++    // F3DEX <-> S2D mid-display-list, so the per-task population in main.cpp
++    // is stale for the second ucode of the frame.
++    enum class NamedUCode {
++        None,
++        F3DEX,
++        S2D,
++        S2DEX,
++    };
++
++    NamedUCode identifyUCodeByName(const uint8_t *RDRAM, uint32_t dataAddress) {
++        constexpr uint32_t rdramMask = 0x7FFFFF;
++        constexpr size_t readSize = 0x17E0;
++        std::array<uint8_t, readSize> segment{};
++        for (size_t i = 0; i < readSize; i++) {
++            segment[i] = RDRAM[((dataAddress + uint32_t(i)) & rdramMask) ^ 0x3];
++        }
++
++        static const uint8_t rspPattern[] = "RSP";
++        const uint8_t *begin = segment.data();
++        const uint8_t *end = begin + segment.size();
++        const uint8_t *found = std::search(begin, end, rspPattern, rspPattern + 3);
++        if (found == end) {
++            return NamedUCode::None;
++        }
++
++        size_t validChars = 0;
++        while ((found + validChars) < end) {
++            uint8_t c = found[validChars];
++            if ((c <= 0x0A) || (c > 0x7E)) {
++                break;
++            }
++            validChars++;
++        }
++
++        if (validChars == 0) {
++            return NamedUCode::None;
++        }
++
++        const std::string name(reinterpret_cast<const char *>(found), validChars);
++        if ((name.find("F3DEX") != std::string::npos) || (name.find("F3D") != std::string::npos)) {
++            return NamedUCode::F3DEX;
++        }
++
++        if (name.find("S2DEX") != std::string::npos) {
++            return NamedUCode::S2DEX;
++        }
++
++        if ((name.find("S2D") != std::string::npos) || (name.find("2.0H") != std::string::npos) ||
++            (name.find("SW Version") != std::string::npos)) {
++            return NamedUCode::S2D;
++        }
++
++        return NamedUCode::None;
++    }
++
+     static FILE *displayListFp = nullptr;
+ 
+     // Interpreter
+@@ -32,7 +98,17 @@
+             state->flush();
+         }
+ 
+-        const uint32_t AddressMask = 0xFFFFF8;
++        // v0.3: strip the KSEG0 segment bit AND keep the 8-byte alignment.
++        // The task-start call (RT64Context::send_dl) already masks with
++        // 0x3FFFFFF, but a mid-display-list G_LOAD_UCODE carries the raw
++        // KSEG0 virtual addresses the game wrote into the list (e.g. text
++        // 0x8014F1D0, data 0x8015D710 for F3DEX). The old mask (0xFFFFF8)
++        // kept the 0x80 segment bit, so getGBIForUCode() indexed RDRAM at
++        // +2 GB (outside the 512 MB window) and could never match the hash
++        // database for the second ucode of the frame. Masking to a physical
++        // RDRAM offset here is a no-op for addresses that are already
++        // physical, so it is safe in both cases.
++        const uint32_t AddressMask = 0x3FFFFF8;
+         const uint32_t maskedTextAddress = textAddress & AddressMask;
+         const uint32_t maskedDataAddress = dataAddress & AddressMask;
+         if ((UCode.textAddress != maskedTextAddress) || (UCode.dataAddress != maskedDataAddress)) {
+@@ -41,16 +117,19 @@
+                 state->rsp->setGBI(hleGBI);
+             }
+             else {
+-                // v0.2 (Mali): no hash in the RT64 database matched this ucode.
+-                // Measured on the SSSV USA 1.0 ROM (SHA-1
+-                // e5e09205aa743a9e5043a42df72adc379c746b0b): the ROM contains no
+-                // S2DEX ucode at all — only S2D 2.0H (x2) and F3DEX 1.23 — and
+-                // none of their segments match any database hash, so every
+-                // graphics task lands here. Fall back to the Unknown GBI that
+-                // main.cpp populates from the ucode name instead of leaving
+-                // hleGBI stale (previous ucode) or null (first task -> SIGSEGV
+-                // in processDisplayLists). Also log the hashes measured in
+-                // RDRAM so they can be added to the database later.
++                // v0.3: no hash in the RT64 database matched this ucode.
++                // (The SSSV USA 1.0 hashes were added to the database in
++                // rt64_gbi.cpp, so for this game this branch should no
++                // longer run; it stays as a safety net for any other ucode.)
++                // Re-identify the ucode from its data-segment name on EVERY
++                // load instead of reusing the per-task population from
++                // main.cpp: the game switches F3DEX <-> S2D mid-display-list
++                // (init_f3dex_render / init_sprite2d_render emit LOAD_UCODE
++                // for the other ucode), and reusing the first ucode's GBI
++                // interprets the second ucode's commands with the wrong
++                // handlers (S2D sprites become no-ops / wrong matrix ops),
++                // so the whole 2D or 3D half of the frame draws nothing.
++                // Default to S2D only when the name cannot be read at all.
+                 constexpr uint32_t RDRAMSize = 0x800000;
+                 auto hashAt = [&](uint32_t address, uint32_t length) -> uint64_t {
+                     if ((uint64_t(address) + length) > RDRAMSize) {
+@@ -58,28 +137,56 @@
+                     }
+                     return XXH3_64bits(&state->RDRAM[address], length);
+                 };
+-                fprintf(stderr, "RT64: no GBI match for ucode text 0x%08X data 0x%08X, using Unknown fallback "
+-                    "(probe text[S2D 0xEA0]=0x%016llX text[F3DEX 0x1430]=0x%016llX "
+-                    "data[S2D 0xFC0]=0x%016llX data[F3DEX 0x800]=0x%016llX).\n",
+-                    maskedTextAddress, maskedDataAddress,
+-                    (unsigned long long)hashAt(maskedTextAddress, 0xEA0),
+-                    (unsigned long long)hashAt(maskedTextAddress, 0x1430),
+-                    (unsigned long long)hashAt(maskedDataAddress, 0xFC0),
+-                    (unsigned long long)hashAt(maskedDataAddress, 0x800));
++                const NamedUCode named = identifyUCodeByName(state->RDRAM, maskedDataAddress);
+                 GBI &unknownGBI = gbiManager.gbiCache[uint32_t(GBIUCode::Unknown)];
+-                if (unknownGBI.ucode == GBIUCode::Unknown) {
+-                    // main.cpp has not populated the fallback yet (e.g. a
+-                    // mid-display-list ucode switch). Default to S2D: the
+-                    // game's 2D ucode is S2D 2.0H (there is no S2DEX ucode in
+-                    // this ROM), so S2D is the least-wrong guess here.
++                unknownGBI = GBI{};
++                const char *fallbackName = "S2D";
++                switch (named) {
++                case NamedUCode::F3DEX:
++                    unknownGBI.ucode = GBIUCode::F3DEX;
++                    GBI_RDP::setup(&unknownGBI, true);
++                    GBI_F3DEX::setup(&unknownGBI);
++                    fallbackName = "F3DEX";
++                    break;
++                case NamedUCode::S2DEX:
++                    unknownGBI.ucode = GBIUCode::S2DEX;
++                    GBI_RDP::setup(&unknownGBI, true);
++                    GBI_S2DEX::setup(&unknownGBI);
++                    fallbackName = "S2DEX";
++                    break;
++                case NamedUCode::S2D:
++                    unknownGBI.ucode = GBIUCode::S2D;
++                    GBI_RDP::setup(&unknownGBI, true);
++                    GBI_S2D::setup(&unknownGBI);
++                    fallbackName = "S2D";
++                    break;
++                case NamedUCode::None:
++                default:
+                     unknownGBI.ucode = GBIUCode::S2D;
+                     GBI_RDP::setup(&unknownGBI, true);
+                     GBI_S2D::setup(&unknownGBI);
++                    fallbackName = "S2D (name unreadable)";
++                    break;
++                }
++                {
++                    // Rate-limited: a load happens per task plus per
++                    // mid-list switch, i.e. several times per frame.
++                    static std::atomic<uint32_t> noMatchLogged{ 0 };
++                    const uint32_t logged = noMatchLogged.fetch_add(1);
++                    if ((logged < 5) || ((logged % 600) == 0)) {
++                        fprintf(stderr, "RT64: no GBI match for ucode text 0x%08X data 0x%08X, using Unknown fallback %s "
++                            "(probe text[S2D 0xEA0]=0x%016llX text[F3DEX 0x1430]=0x%016llX "
++                            "data[S2D 0xFC0]=0x%016llX data[F3DEX 0x800]=0x%016llX).\n",
++                            maskedTextAddress, maskedDataAddress, fallbackName,
++                            (unsigned long long)hashAt(maskedTextAddress, 0xEA0),
++                            (unsigned long long)hashAt(maskedTextAddress, 0x1430),
++                            (unsigned long long)hashAt(maskedDataAddress, 0xFC0),
++                            (unsigned long long)hashAt(maskedDataAddress, 0x800));
++                    }
+                 }
+                 hleGBI = &unknownGBI;
+                 state->rsp->setGBI(hleGBI);
+             }
+-            }
+ 
+             UCode.textAddress = maskedTextAddress;
+             UCode.dataAddress = maskedDataAddress;
+@@ -221,6 +328,12 @@
+         DisplayList *dl = dlStart;
+         uint8_t opCode;
+         GBIFunction func;
++        // v0.3: RT64_LOG_PRINTF is compiled out in release (NDEBUG) builds,
++        // so unknown opcodes were invisible in game.log. Count them per list
++        // and report them (rate-limited) on stderr: a list full of unknown
++        // opcodes means the wrong GBI is parsing it.
++        uint32_t unknownOpCodes = 0;
++        uint32_t firstUnknownOpCode = 0;
+         while (dl != nullptr) {
+             opCode = (dl->w0 >> 24);
+ 
+@@ -238,6 +351,10 @@
+                     func(state, &dl);
+                 }
+                 else {
++                    unknownOpCodes++;
++                    if (firstUnknownOpCode == 0) {
++                        firstUnknownOpCode = opCode;
++                    }
+                     RT64_LOG_PRINTF("DL Parser ran into an unknown opCode (GBI %u): %u / 0x%X", uint32_t(hleGBI->ucode), opCode, opCode);
+                 }
+             }
+@@ -247,6 +364,15 @@
+             }
+         }
+ 
++        if (unknownOpCodes > 0) {
++            static std::atomic<uint32_t> unknownListsLogged{ 0 };
++            const uint32_t logged = unknownListsLogged.fetch_add(1);
++            if ((logged < 5) || ((logged % 600) == 0)) {
++                fprintf(stderr, "RT64: display list at 0x%08X (GBI %u): %u unknown opcodes, first 0x%02X.\n",
++                    dlStartAdddress, unsigned(hleGBI->ucode), unknownOpCodes, firstUnknownOpCode);
++            }
++        }
++
+         state->dlCpuProfiler.end();
+     }
+ };

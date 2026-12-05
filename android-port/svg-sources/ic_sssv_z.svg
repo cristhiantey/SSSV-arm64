@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SSSV 1.0-beta — icono original del botón Z: cometa en zigzag. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
+  <path d="M14.5 2.5h-7l4.5 7.5H6.5L10 21.5l1.2-6.8 5.3-6.2H11z" fill="#FFFFFF"/>
+  <path d="M14.5 2.5h-7l1.6 2.7h5.7z" fill="#E879F9"/>
+  <circle cx="19.5" cy="18.5" r="1.2" fill="#C4B5FD"/>
+</svg>

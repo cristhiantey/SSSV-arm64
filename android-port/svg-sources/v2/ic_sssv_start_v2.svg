@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SSSV 1.0 FINAL (v2) — botón START: play dentro de anillo orbital.
+     Rediseño v2: anillo SÓLIDO y grueso (blanco 2.6 con sub-trazo oscuro 4.2;
+     el punteado de la beta se perdía a tamaño pequeño), triángulo de play MÁS
+     GRANDE. Beta preservada en ../ic_sssv_start.svg. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
+  <circle cx="12" cy="12" r="9.3" fill="none" stroke="#1E0B33" stroke-width="4.2"/>
+  <circle cx="12" cy="12" r="9.3" fill="none" stroke="#FFFFFF" stroke-width="2.6"/>
+  <path d="M10.5 7.5v9L18 12Z" fill="#FFFFFF" stroke="#1E0B33" stroke-width="1.6" stroke-linejoin="round"/>
+</svg>

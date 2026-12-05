@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SSSV 1.0-beta — icono original del botón B: planeta con anillo orbital. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
+  <circle cx="12" cy="12" r="6" fill="#FFFFFF"/>
+  <circle cx="10" cy="10" r="1.6" fill="#8B5CF6"/>
+  <circle cx="13.8" cy="13.6" r="1.1" fill="#C4B5FD"/>
+  <ellipse cx="12" cy="12" rx="10" ry="3.4" fill="none" stroke="#E879F9" stroke-width="1.6" transform="rotate(-18 12 12)"/>
+  <circle cx="19.8" cy="6.4" r="1" fill="#FFFFFF"/>
+</svg>

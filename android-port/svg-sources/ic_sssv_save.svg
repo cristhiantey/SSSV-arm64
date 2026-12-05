@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SSSV 1.0-beta — botón 💾 (copias de partida): disquete estilizado, morado. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
+  <path d="M5 3h11l3 3v15H5z" fill="#FFFFFF"/>
+  <path d="M8 3h7v5H8z" fill="#8B5CF6"/>
+  <rect x="8" y="13" width="8" height="6" rx="1" fill="#8B5CF6"/>
+  <rect x="10" y="15" width="4" height="1.6" rx="0.8" fill="#FFFFFF"/>
+</svg>

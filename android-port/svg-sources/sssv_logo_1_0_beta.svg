@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SSSV arm64 1.0-beta — logo máster (trazado a mano por el agente).
+     Rediseño del logo anterior: cabeza geométrica amarilla de Eve con gafas
+     moradas y párpados rosas, antenas negras, anillo orbital inclinado de la
+     estación espacial, estrellas, y el texto «SSSV» + «arm64».
+     Los PNG de todas las densidades se generan desde generate_logo_1_0_beta.py. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" width="240" height="240">
+  <defs>
+    <linearGradient id="head" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFF3A0"/>
+      <stop offset="0.45" stop-color="#FFD93B"/>
+      <stop offset="1" stop-color="#E8A800"/>
+    </linearGradient>
+  </defs>
+  <rect width="240" height="240" fill="none"/>
+  <g fill="#FFFFFF">
+    <path d="M52 46l3 8 8 3-8 3-3 8-3-8-8-3 8-3z"/>
+    <path d="M196 40l2.4 6.4 6.4 2.4-6.4 2.4-2.4 6.4-2.4-6.4-6.4-2.4 6.4-2.4z"/>
+    <path d="M206 172l2.6 7 7 2.6-7 2.6-2.6 7-2.6-7-7-2.6 7-2.6z"/>
+  </g>
+  <g transform="rotate(-18 120 108)">
+    <ellipse cx="120" cy="108" rx="92" ry="30" fill="none" stroke="#C4B5FD" stroke-width="4"/>
+  </g>
+  <g transform="rotate(-8 120 104)">
+    <path d="M62 78 40 52l34 14z" fill="#0A0810"/>
+    <path d="M178 78l22-26-34 14z" fill="#0A0810"/>
+    <rect x="62" y="58" width="116" height="96" rx="20" fill="url(#head)"/>
+    <g>
+      <circle cx="92" cy="96" r="24" fill="#FFFFFF" stroke="#8B5CF6" stroke-width="5"/>
+      <path d="M68 96a24 24 0 0 1 48 0z" fill="#F472B6"/>
+      <circle cx="92" cy="102" r="8" fill="#0A0810"/>
+      <circle cx="89" cy="99" r="2.6" fill="#FFFFFF"/>
+      <circle cx="148" cy="96" r="24" fill="#FFFFFF" stroke="#8B5CF6" stroke-width="5"/>
+      <path d="M124 96a24 24 0 0 1 48 0z" fill="#F472B6"/>
+      <circle cx="148" cy="102" r="8" fill="#0A0810"/>
+      <circle cx="145" cy="99" r="2.6" fill="#FFFFFF"/>
+    </g>
+  </g>
+  <g transform="rotate(-18 120 108)">
+    <path d="M38 128a92 30 0 0 0 164 8" fill="none" stroke="#E879F9" stroke-width="4"/>
+  </g>
+  <text x="120" y="196" text-anchor="middle" font-family="sans-serif" font-size="27" font-weight="bold" fill="#FFFFFF" stroke="#8B5CF6" stroke-width="1.5">SSSV</text>
+  <text x="120" y="218" text-anchor="middle" font-family="sans-serif" font-size="13" font-weight="bold" fill="#C4B5FD">arm64</text>
+</svg>

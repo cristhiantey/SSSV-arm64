@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SSSV 1.0 FINAL (v2) — botón C arriba: flecha de nave.
+     Rediseño v2: flecha MÁS GRANDE (punta en 2.5, base en 21.5: llena la caja),
+     outline oscuro grueso, franja fucsia de la estela más gruesa (2.6, con
+     sub-trazo oscuro 4.2). Beta preservada en ../ic_sssv_c_up.svg. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
+  <path d="M12 2.5 21.5 14.5H16.5V21.5H7.5V14.5H2.5Z" fill="#FFFFFF" stroke="#1E0B33" stroke-width="1.6" stroke-linejoin="round"/>
+  <path d="M8.5 18.3H15.5" stroke="#1E0B33" stroke-width="4.2" stroke-linecap="round"/>
+  <path d="M8.5 18.3H15.5" stroke="#E879F9" stroke-width="2.6" stroke-linecap="round"/>
+</svg>

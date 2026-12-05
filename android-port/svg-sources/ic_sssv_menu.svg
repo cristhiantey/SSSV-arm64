@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SSSV 1.0-beta — icono original del menú: tres barras de acoplamiento (la central más corta). -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
+  <rect x="4" y="5" width="16" height="2.6" rx="1.3" fill="#FFFFFF"/>
+  <rect x="7" y="10.7" width="10" height="2.6" rx="1.3" fill="#E879F9"/>
+  <rect x="4" y="16.4" width="16" height="2.6" rx="1.3" fill="#FFFFFF"/>
+</svg>

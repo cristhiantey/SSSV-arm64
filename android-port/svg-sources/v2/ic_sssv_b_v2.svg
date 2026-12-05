@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SSSV 1.0 FINAL (v2) — botón B: planeta con anillo orbital.
+     Rediseño v2: planeta más grande (r 7.2), cráteres más grandes, anillo MÁS GRUESO
+     (2.8, con sub-trazo oscuro 4.4) y en DOS arcos: el superior pasa POR DETRÁS del
+     planeta y el inferior POR DELANTE (efecto Saturno real). Outline oscuro en el planeta.
+     Beta preservada en ../ic_sssv_b.svg. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
+  <g transform="rotate(-18 12 12)">
+    <path d="M1.5 12A10.5 3.6 0 0 1 22.5 12" fill="none" stroke="#1E0B33" stroke-width="4.4" stroke-linecap="round"/>
+    <path d="M1.5 12A10.5 3.6 0 0 1 22.5 12" fill="none" stroke="#E879F9" stroke-width="2.8" stroke-linecap="round"/>
+  </g>
+  <circle cx="12" cy="12" r="7.2" fill="#FFFFFF" stroke="#1E0B33" stroke-width="1.6"/>
+  <circle cx="9.3" cy="9.3" r="2.1" fill="#8B5CF6"/>
+  <circle cx="14.6" cy="14.2" r="1.5" fill="#E879F9"/>
+  <g transform="rotate(-18 12 12)">
+    <path d="M1.5 12A10.5 3.6 0 0 0 22.5 12" fill="none" stroke="#1E0B33" stroke-width="4.4" stroke-linecap="round"/>
+    <path d="M1.5 12A10.5 3.6 0 0 0 22.5 12" fill="none" stroke="#E879F9" stroke-width="2.8" stroke-linecap="round"/>
+  </g>
+</svg>

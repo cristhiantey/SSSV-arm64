@@ -1,0 +1,928 @@
+# rt64_sssv_mali_v02.patch — SSSV Android Mali v0.2 (sobre v0.1)
+#
+# Cambios v0.2 respecto al árbol v0.1 (parche v0.1 ya aplicado):
+#  H1  ucode: fallback a gbiCache[Unknown] cuando el hash no coincide
+#      (rt64_interpreter.cpp), nombre S2D "2.0H" reconocido y default S2D
+#      en vez de F3DEX, ventana de lectura 0x800 -> 0x17E0 (main.cpp).
+#      El ROM USA 1.0 NO contiene S2DEX (solo S2D 2.0H y F3DEX 1.23) y
+#      ningún segmento coincide con la DB: sin este fallback el juego no
+#      dibuja nada (o SIGSEGV en el primer task).
+#  H2  Fix D: break -> continue en el draw sin pipeline válido
+#      (rt64_framebuffer_renderer.cpp) + contador por escena.
+#  ND  "Modo seguro Mali": useDualSourceBlending() centraliza la decisión
+#      (optimizer cache, blend factors, ubershader) y SSSV_MALI_SAFE_MODE=1
+#      fuerza las variantes ND aunque el driver reporte dualSrcBlend;
+#      plume además desactiva dual-source si maxFragmentDualSrcAttachments=0.
+#  F3  2D Sprite Upscaling por defecto Original en Android (config.cpp).
+#  LOG instrumentación en game.log: present VI, draws saltados, shader
+#      fallido, "no GBI match" + probe de hashes, VI con color target
+#      vacío, copias FB saltadas.
+#  OPT nuevas opciones manuales en ajustes (config.cpp + main.cpp):
+#      Modo seguro Mali, Filtrado de texturas, Copias de framebuffer,
+#      VSync. MSAA por defecto None en Android (graphics tab).
+#  AUD swapchain: fallback al primer formato de superficie si el pedido
+#      (RGBA8) no está soportado, en vez de fallar (plume_vulkan.cpp).
+#
+# Aplicar desde la raíz del repo upstream (con el parche v0.1 ya aplicado):
+#   git apply work/rt64_sssv_mali_v02.patch
+#
+--- a/lib/rt64/src/hle/rt64_interpreter.cpp
++++ b/lib/rt64/src/hle/rt64_interpreter.cpp
+@@ -5,6 +5,10 @@
+ #include "rt64_interpreter.h"
+ 
+ #include <cassert>
++#include <cstdio>
++
++#include "gbi/rt64_gbi_rdp.h"
++#include "gbi/rt64_gbi_s2d.h"
+ 
+ //#define DUMP_DISPLAY_LISTS
+ 
+@@ -36,6 +40,45 @@
+             if (hleGBI != nullptr) {
+                 state->rsp->setGBI(hleGBI);
+             }
++            else {
++                // v0.2 (Mali): no hash in the RT64 database matched this ucode.
++                // Measured on the SSSV USA 1.0 ROM (SHA-1
++                // e5e09205aa743a9e5043a42df72adc379c746b0b): the ROM contains no
++                // S2DEX ucode at all — only S2D 2.0H (x2) and F3DEX 1.23 — and
++                // none of their segments match any database hash, so every
++                // graphics task lands here. Fall back to the Unknown GBI that
++                // main.cpp populates from the ucode name instead of leaving
++                // hleGBI stale (previous ucode) or null (first task -> SIGSEGV
++                // in processDisplayLists). Also log the hashes measured in
++                // RDRAM so they can be added to the database later.
++                constexpr uint32_t RDRAMSize = 0x800000;
++                auto hashAt = [&](uint32_t address, uint32_t length) -> uint64_t {
++                    if ((uint64_t(address) + length) > RDRAMSize) {
++                        return 0;
++                    }
++                    return XXH3_64bits(&state->RDRAM[address], length);
++                };
++                fprintf(stderr, "RT64: no GBI match for ucode text 0x%08X data 0x%08X, using Unknown fallback "
++                    "(probe text[S2D 0xEA0]=0x%016llX text[F3DEX 0x1430]=0x%016llX "
++                    "data[S2D 0xFC0]=0x%016llX data[F3DEX 0x800]=0x%016llX).\n",
++                    maskedTextAddress, maskedDataAddress,
++                    (unsigned long long)hashAt(maskedTextAddress, 0xEA0),
++                    (unsigned long long)hashAt(maskedTextAddress, 0x1430),
++                    (unsigned long long)hashAt(maskedDataAddress, 0xFC0),
++                    (unsigned long long)hashAt(maskedDataAddress, 0x800));
++                GBI &unknownGBI = gbiManager.gbiCache[uint32_t(GBIUCode::Unknown)];
++                if (unknownGBI.ucode == GBIUCode::Unknown) {
++                    // main.cpp has not populated the fallback yet (e.g. a
++                    // mid-display-list ucode switch). Default to S2D: the
++                    // game's 2D ucode is S2D 2.0H (there is no S2DEX ucode in
++                    // this ROM), so S2D is the least-wrong guess here.
++                    unknownGBI.ucode = GBIUCode::S2D;
++                    GBI_RDP::setup(&unknownGBI, true);
++                    GBI_S2D::setup(&unknownGBI);
++                }
++                hleGBI = &unknownGBI;
++                state->rsp->setGBI(hleGBI);
++            }
+ 
+             UCode.textAddress = maskedTextAddress;
+             UCode.dataAddress = maskedDataAddress;
+@@ -154,6 +197,14 @@
+     }
+ 
+     void Interpreter::processDisplayLists(uint32_t dlStartAdddress, DisplayList *dlStart) {
++        // v0.2 (Mali): a null GBI used to be dereferenced here (the assert is
++        // compiled out in RelWithDebInfo). Log and skip the list instead of
++        // crashing the game thread.
++        if (hleGBI == nullptr) {
++            fprintf(stderr, "RT64: no GBI loaded for display list at 0x%08X, skipping (ucode not identified).\n", dlStartAdddress);
++            return;
++        }
++
+         assert(hleGBI != nullptr);
+ 
+         state->dlCpuProfiler.start();
+--- a/src/main/main.cpp
++++ b/src/main/main.cpp
+@@ -449,7 +449,10 @@
+     }
+ 
+     constexpr uint32_t rdram_mask = 0x7FFFFF;
+-    constexpr size_t read_size = 0x800;
++    // v0.2: scan the whole data segment, not just the first 0x800 bytes. The
++    // S2D/S2DEX data segments are 0xFC0/0x3C0 bytes and the version string
++    // can sit past 0x800 in other ucodes; 0x17E0 covers every known one.
++    constexpr size_t read_size = 0x17E0;
+     std::array<uint8_t, read_size> data_segment{};
+ 
+     for (size_t i = 0; i < read_size; i++) {
+@@ -502,12 +505,18 @@
+         return UnknownGBIFallback::F3DEX;
+     }
+ 
+-    if (ucode_name.find("S2D") != std::string::npos && ucode_name.find("S2DEX") == std::string::npos) {
+-        return UnknownGBIFallback::S2D;
+-    }
+-
++    // S2DEX must be checked before S2D: "S2DEX" contains "S2D".
+     if (ucode_name.find("S2DEX") != std::string::npos) {
+         return UnknownGBIFallback::S2DEX;
++    }
++
++    // v0.2: the 2D ucode in this ROM names itself "RSP SW Version: 2.0H,
++    // 02-12-97" — it contains no "S2D" substring — so match its version
++    // string too. (Measured on the USA 1.0 ROM: there is no S2DEX ucode in
++    // the ROM at all; the 2D ucode is S2D 2.0H and the 3D one F3DEX 1.23.)
++    if (ucode_name.find("S2D") != std::string::npos || ucode_name.find("2.0H") != std::string::npos ||
++        ucode_name.find("SW Version") != std::string::npos) {
++        return UnknownGBIFallback::S2D;
+     }
+ 
+     return UnknownGBIFallback::None;
+@@ -548,6 +557,7 @@
+     RT64CompatContext(std::unique_ptr<ultramodern::renderer::RendererContext> inner_context, uint8_t* rdram)
+         : inner(std::move(inner_context)), rdram(rdram), s2dSpriteUpscalingEnabled(sssv::get_2d_sprite_upscaling_enabled()) {
+         apply_sprite_upscaling_config();
++        apply_mali_render_options();
+     }
+ 
+     bool valid() override {
+@@ -571,6 +581,11 @@
+             changed = true;
+         }
+ 
++        // v0.2: the Mali render options live in the same graphics config, so
++        // they arrive here too; apply them after the inner context so the
++        // safe-mode overrides win over the menu values.
++        changed = apply_mali_render_options() || changed;
++
+         return changed;
+     }
+ 
+@@ -608,6 +623,9 @@
+     uint8_t* rdram = nullptr;
+     UnknownGBIFallback active_fallback = UnknownGBIFallback::None;
+     bool s2dSpriteUpscalingEnabled = true;
++    // v0.2: last vsync value pushed to the swapchain (plume starts with
++    // vsync on, i.e. FIFO, at swapchain creation).
++    bool maliVsyncEnabled = true;
+ 
+     void apply_sprite_upscaling_config() {
+         auto* rt64_context = dynamic_cast<recompui::renderer::RT64Context*>(inner.get());
+@@ -629,6 +647,90 @@
+         }
+     }
+ 
++    // v0.2 (Mali): applies the manual render options from the graphics
++    // settings that RT64 does not expose itself. All of these take effect
++    // live (no restart): filtering is read per present, the framebuffer-copy
++    // flag is checked per copy, and vsync recreates the swapchain through
++    // needsResize(). The safe-mode overrides below are the runtime part of
++    // "Modo seguro Mali"; its startup part (no dual-source, no MSAA, no HDR)
++    // runs in Application::setup, driven by SSSV_MALI_SAFE_MODE (set in the
++    // create_render_context callback before the inner context is built).
++    // Returns true if anything changed.
++    bool apply_mali_render_options() {
++        auto* rt64_context = dynamic_cast<recompui::renderer::RT64Context*>(inner.get());
++        if ((rt64_context == nullptr) || (rt64_context->app == nullptr)) {
++            return false;
++        }
++
++        RT64::Application* app = rt64_context->app.get();
++        bool changed = false;
++        const bool maliSafe = sssv::get_mali_safe_mode_enabled();
++
++        // Texture filtering (VI present path reads userConfig.filtering).
++        RT64::UserConfiguration::Filtering targetFiltering = RT64::UserConfiguration::Filtering::AntiAliasedPixelScaling;
++        switch (sssv::get_texture_filtering()) {
++        case sssv::TextureFiltering::Nearest:
++            targetFiltering = RT64::UserConfiguration::Filtering::Nearest;
++            break;
++        case sssv::TextureFiltering::Linear:
++            targetFiltering = RT64::UserConfiguration::Filtering::Linear;
++            break;
++        case sssv::TextureFiltering::PixelScaling:
++            targetFiltering = RT64::UserConfiguration::Filtering::AntiAliasedPixelScaling;
++            break;
++        }
++        if (app->userConfig.filtering != targetFiltering) {
++            app->userConfig.filtering = targetFiltering;
++            changed = true;
++        }
++
++        // Framebuffer copies RDRAM <-> GPU (M5 fallback path).
++        if (app->shaderLibrary != nullptr) {
++            const bool targetCopies = sssv::get_framebuffer_copy_mode() == sssv::FramebufferCopyMode::Automatic;
++            if (app->shaderLibrary->framebufferCopies != targetCopies) {
++                app->shaderLibrary->framebufferCopies = targetCopies;
++                fprintf(stderr, "[SSSV][MALI] framebuffer copies %s\n", targetCopies ? "automatic" : "DISABLED by option");
++                changed = true;
++            }
++        }
++
++        // VSync (plume: FIFO when on, IMMEDIATE when off and supported,
++        // FIFO otherwise; the swapchain recreates on the next present).
++        if (app->swapChain != nullptr) {
++            const bool targetVsync = sssv::get_vsync_enabled();
++            if (maliVsyncEnabled != targetVsync) {
++                app->swapChain->setVsyncEnabled(targetVsync);
++                fprintf(stderr, "[SSSV][MALI] vsync %s\n", targetVsync ? "on (FIFO)" : "off (IMMEDIATE if supported, else FIFO)");
++                maliVsyncEnabled = targetVsync;
++                changed = true;
++            }
++        }
++
++        // Safe-mode runtime overrides: no MSAA and no HDR. (The no
++        // dual-source part cannot be switched live — the shader cache is
++        // built once at startup — so it needs a restart; the option text
++        // says so.)
++        if (maliSafe) {
++            if (app->userConfig.antialiasing != RT64::UserConfiguration::Antialiasing::None) {
++                app->userConfig.antialiasing = RT64::UserConfiguration::Antialiasing::None;
++                app->updateUserConfig(false);
++                app->updateMultisampling();
++                fprintf(stderr, "[SSSV][MALI] safe mode: MSAA forced off\n");
++                changed = true;
++            }
++            if (app->userConfig.internalColorFormat != RT64::UserConfiguration::InternalColorFormat::Standard) {
++                app->userConfig.internalColorFormat = RT64::UserConfiguration::InternalColorFormat::Standard;
++                fprintf(stderr, "[SSSV][MALI] safe mode: HDR forced off (takes full effect after restart)\n");
++                changed = true;
++            }
++        }
++
++        if (changed && (app->sharedQueueResources != nullptr)) {
++            app->updateUserConfig(false);
++        }
++        return changed;
++    }
++
+     void maybe_apply_unknown_ucode_fallback(const OSTask* task) {
+         if (task == nullptr || task->t.type != M_GFXTASK) {
+             return;
+@@ -641,9 +743,14 @@
+ 
+         std::string ucode_name;
+         UnknownGBIFallback fallback = get_unknown_gbi_fallback(rdram, task, &ucode_name);
+-        // Match the lib_modified behavior: default Unknown ucode path to F3DEX for SSSV.
++        // v0.2: default an unrecognized ucode to S2D, not F3DEX. The USA 1.0
++        // ROM contains no S2DEX ucode (only S2D 2.0H for 2D screens and
++        // F3DEX 1.23 for 3D), so when the name cannot be read the 2D ucode
++        // is the least-wrong guess for the title/menu screens where the
++        // black-screen symptom occurs. (The task brief said S2DEX; the ROM
++        // measurement says S2D — see INFORME_BUILD_v0.2_FINAL.md.)
+         if (fallback == UnknownGBIFallback::None) {
+-            fallback = UnknownGBIFallback::F3DEX;
++            fallback = UnknownGBIFallback::S2D;
+         }
+ 
+         if (is_sssv_trace_ucode_enabled()) {
+@@ -1038,6 +1145,20 @@
+             fflush(stdout);
+ 
+             auto presentation_mode = ultramodern::renderer::PresentationMode::PresentEarly;
++
++            // v0.2 (Mali): publish the safe-mode choice where RT64 setup can
++            // read it before the shader cache is built (no dual-source, no
++            // MSAA, no HDR in Application::setup). The config was loaded by
++            // sssv::init_config() before this callback runs; if it was not,
++            // the getter returns the safe Android default (on).
++            {
++                const bool mali_safe = sssv::get_mali_safe_mode_enabled();
++                setenv("SSSV_MALI_SAFE_MODE", mali_safe ? "1" : "0", 1);
++                fprintf(stdout, "[SSSV][MALI] safe mode %s (SSSV_MALI_SAFE_MODE=%s)\n",
++                    mali_safe ? "ON" : "OFF", mali_safe ? "1" : "0");
++                fflush(stdout);
++            }
++
+             auto inner_context = recompui::renderer::create_render_context(rdram, window_handle, presentation_mode, developer_mode);
+ 
+             auto* rt64_context = dynamic_cast<recompui::renderer::RT64Context*>(inner_context.get());
+--- a/src/game/config.cpp
++++ b/src/game/config.cpp
+@@ -26,6 +26,37 @@
+         { SpriteUpscalingOption::Original, "Original" },
+         { SpriteUpscalingOption::Upscaled, "Upscaled" }
+     };
++
++    // v0.2 (Mali): manual render options. Spanish labels, safe Mali-G68
++    // defaults; each one is wired to the renderer (see main.cpp
++    // RT64CompatContext::apply_mali_render_options and Application::setup).
++    constexpr const char* MaliSafeModeOptionId = "sssv_mali_safe_mode";
++
++    enum class TextureFilteringOption {
++        Linear,
++        Nearest,
++        PixelScaling
++    };
++    constexpr const char* TextureFilteringOptionId = "sssv_texture_filtering";
++
++    static EnumOptionVector texture_filtering_options = {
++        { TextureFilteringOption::Linear, "Linear", "Suave (lineal)" },
++        { TextureFilteringOption::Nearest, "Nearest", "Nítido (cercano)" },
++        { TextureFilteringOption::PixelScaling, "PixelScaling", "Escalado de píxeles" }
++    };
++
++    enum class FramebufferCopyOption {
++        Automatic,
++        Disabled
++    };
++    constexpr const char* FramebufferCopyOptionId = "sssv_fb_copy_mode";
++
++    static EnumOptionVector framebuffer_copy_options = {
++        { FramebufferCopyOption::Automatic, "Automatic", "Automático" },
++        { FramebufferCopyOption::Disabled, "Disabled", "Desactivadas" }
++    };
++
++    constexpr const char* VsyncOptionId = "sssv_vsync";
+ }
+ 
+ void init_config() {
+@@ -57,9 +88,55 @@
+         "<recomp-color primary>Upscaled</recomp-color> renders them through the shared high-resolution sprite path."
+         "<br />"
+         "<br />"
+-        "This only has a visible effect when rendering above the original sprite resolution.",
++        "This only has a visible effect when rendering above the original sprite resolution."
++        "<br />"
++        "<br />"
++        "v0.2 (Mali): on Android this defaults to <recomp-color primary>Original</recomp-color> — the upscaled path is unproven on Mali-G68 — and «Modo seguro Mali» forces Original.",
+         sprite_upscaling_options,
++#if defined(__ANDROID__)
++        SpriteUpscalingOption::Original
++#else
+         SpriteUpscalingOption::Upscaled
++#endif
++    );
++    // v0.2 (Mali): manual render options. The ones the stock graphics tab
++    // already has (Resolution, MSAA, Framerate, High Precision Framebuffer)
++    // are NOT duplicated here — only the new ones.
++    graphics_config.add_bool_option(
++        MaliSafeModeOptionId,
++        "Modo seguro Mali",
++        "Compatibilidad para Mali-G68: desactiva lo que este GPU no soporta bien (mezcla dual-source, MSAA y HDR) y fuerza los sprites 2D a su resolución original."
++        "<br />"
++        "<br />"
++        "Lo de dual-source, MSAA y HDR se aplica al iniciar el juego; el resto, en cuanto cambias la opción."
++        "<br />"
++        "<br />"
++        "Recomendado: activado. Si lo apagas, el juego usa lo que el driver dice soportar, aunque luego lo rechace.",
++#if defined(__ANDROID__)
++        true
++#else
++        false
++#endif
++    );
++    graphics_config.add_enum_option(
++        TextureFilteringOptionId,
++        "Filtrado de texturas",
++        "Cómo se filtra la imagen final al presentarla en pantalla. «Escalado de píxeles» es el comportamiento actual. Si la imagen se ve borrosa o con artefactos, prueba «Suave» o «Nítido». Se aplica en cuanto cambias la opción, sin reiniciar.",
++        texture_filtering_options,
++        TextureFilteringOption::PixelScaling
++    );
++    graphics_config.add_enum_option(
++        FramebufferCopyOptionId,
++        "Copias de framebuffer",
++        "Copias de framebuffer entre la RAM y la GPU (efectos, transiciones, HUD copiado). En «Automático» se hacen cuando el driver las soporta y se saltan si no (lo que el Mali-G68 hace por defecto). «Desactivadas» las salta siempre: útil para comprobar si un efecto que falta viene de aquí. Se aplica en cuanto cambias la opción, sin reiniciar.",
++        framebuffer_copy_options,
++        FramebufferCopyOption::Automatic
++    );
++    graphics_config.add_bool_option(
++        VsyncOptionId,
++        "VSync",
++        "Sincronización vertical: con VSync la imagen se presenta al ritmo de la pantalla (sin tearing). Sin VSync el juego presenta en cuanto puede si el driver lo permite; si no lo permite, sigue con VSync. Se aplica en cuanto cambias la opción, sin reiniciar.",
++        true
+     );
+     recompui::config::create_controls_tab();
+     recompui::config::create_sound_tab();
+@@ -68,15 +145,103 @@
+ }
+ 
+ bool get_2d_sprite_upscaling_enabled() {
++    // v0.2: safe mode forces Original, and on Android the default (no saved
++    // option yet) is Original too.
++    if (get_mali_safe_mode_enabled()) {
++        return false;
++    }
++
+     try {
+         recomp::config::Config& graphics_config = recompui::config::get_graphics_config();
+         if (!graphics_config.has_option(SpriteUpscaleOptionId)) {
++#if defined(__ANDROID__)
++            return false;
++#else
+             return true;
++#endif
+         }
+ 
+         const auto option_value = graphics_config.get_option_value(SpriteUpscaleOptionId);
+         const auto sprite_upscaling = static_cast<SpriteUpscalingOption>(std::get<uint32_t>(option_value));
+         return sprite_upscaling == SpriteUpscalingOption::Upscaled;
++    }
++    catch (const std::exception&) {
++#if defined(__ANDROID__)
++        return false;
++#else
++        return true;
++#endif
++    }
++}
++
++bool get_mali_safe_mode_enabled() {
++    try {
++        recomp::config::Config& graphics_config = recompui::config::get_graphics_config();
++        if (!graphics_config.has_option(MaliSafeModeOptionId)) {
++#if defined(__ANDROID__)
++            return true;
++#else
++            return false;
++#endif
++        }
++
++        return std::get<bool>(graphics_config.get_option_value(MaliSafeModeOptionId));
++    }
++    catch (const std::exception&) {
++#if defined(__ANDROID__)
++        return true;
++#else
++        return false;
++#endif
++    }
++}
++
++TextureFiltering get_texture_filtering() {
++    try {
++        recomp::config::Config& graphics_config = recompui::config::get_graphics_config();
++        if (!graphics_config.has_option(TextureFilteringOptionId)) {
++            return TextureFiltering::PixelScaling;
++        }
++
++        switch (static_cast<TextureFilteringOption>(std::get<uint32_t>(graphics_config.get_option_value(TextureFilteringOptionId)))) {
++        case TextureFilteringOption::Nearest:
++            return TextureFiltering::Nearest;
++        case TextureFilteringOption::Linear:
++            return TextureFiltering::Linear;
++        case TextureFilteringOption::PixelScaling:
++        default:
++            return TextureFiltering::PixelScaling;
++        }
++    }
++    catch (const std::exception&) {
++        return TextureFiltering::PixelScaling;
++    }
++}
++
++FramebufferCopyMode get_framebuffer_copy_mode() {
++    try {
++        recomp::config::Config& graphics_config = recompui::config::get_graphics_config();
++        if (!graphics_config.has_option(FramebufferCopyOptionId)) {
++            return FramebufferCopyMode::Automatic;
++        }
++
++        return static_cast<FramebufferCopyOption>(std::get<uint32_t>(graphics_config.get_option_value(FramebufferCopyOptionId))) == FramebufferCopyOption::Disabled
++            ? FramebufferCopyMode::Disabled
++            : FramebufferCopyMode::Automatic;
++    }
++    catch (const std::exception&) {
++        return FramebufferCopyMode::Automatic;
++    }
++}
++
++bool get_vsync_enabled() {
++    try {
++        recomp::config::Config& graphics_config = recompui::config::get_graphics_config();
++        if (!graphics_config.has_option(VsyncOptionId)) {
++            return true;
++        }
++
++        return std::get<bool>(graphics_config.get_option_value(VsyncOptionId));
+     }
+     catch (const std::exception&) {
+         return true;
+--- a/include/sssv_config.h
++++ b/include/sssv_config.h
+@@ -9,6 +9,26 @@
+ 
+     void init_config();
+     bool get_2d_sprite_upscaling_enabled();
++
++    // v0.2 (Mali): manual render options in the graphics settings. All of
++    // them are read live from the graphics config; the getters return the
++    // safe Mali-G68 default when the option has not been saved yet.
++    bool get_mali_safe_mode_enabled();
++
++    enum class TextureFiltering {
++        Linear,
++        Nearest,
++        PixelScaling
++    };
++    TextureFiltering get_texture_filtering();
++
++    enum class FramebufferCopyMode {
++        Automatic,
++        Disabled
++    };
++    FramebufferCopyMode get_framebuffer_copy_mode();
++
++    bool get_vsync_enabled();
+ }
+ 
+ #endif
+--- a/lib/rt64/src/render/rt64_raster_shader.cpp
++++ b/lib/rt64/src/render/rt64_raster_shader.cpp
+@@ -3,6 +3,8 @@
+ //
+ 
+ #include "rt64_raster_shader.h"
++
++#include <cstdlib>
+ 
+ #include "xxHash/xxh3.h"
+ 
+@@ -96,6 +98,36 @@
+         assert(!rasterPSFlatMS.empty());
+     }
+ 
++    // v0.2 (Mali): safe-mode switch, read live from the environment so it
++    // can be set by the launcher glue before the shader cache is built
++    // (SSSV_MALI_SAFE_MODE=1, from the "Modo seguro Mali" option) and
++    // overridden for testing with SSSV_FORCE_NO_DUAL_SOURCE=1.
++    bool maliSafeModeEnabled() {
++        const char *safeMode = getenv("SSSV_MALI_SAFE_MODE");
++        if ((safeMode != nullptr) && (safeMode[0] != '\0') && (safeMode[0] != '0')) {
++            return true;
++        }
++
++        return false;
++    }
++
++    bool useDualSourceBlending(const RenderDevice *device) {
++        if ((device == nullptr) || !device->getCapabilities().dualSourceBlending) {
++            return false;
++        }
++
++        if (maliSafeModeEnabled()) {
++            return false;
++        }
++
++        const char *forceND = getenv("SSSV_FORCE_NO_DUAL_SOURCE");
++        if ((forceND != nullptr) && (forceND[0] != '\0') && (forceND[0] != '0')) {
++            return false;
++        }
++
++        return true;
++    }
++
+     // RasterShader
+ 
+     RasterShader::RasterShader(RenderDevice *device, const ShaderDescription &desc, const RenderPipelineLayout *pipelineLayout, RenderShaderFormat shaderFormat, const RenderMultisampling &multisampling, 
+@@ -347,7 +379,7 @@
+         // Without it (older Mali GPUs), the shaders put the factor in the main output's alpha instead.
+         RenderBlendDesc &targetBlend = pipelineDesc.renderTargetBlend[0];
+         if (c.alphaBlend) {
+-            const bool dualSource = c.device->getCapabilities().dualSourceBlending;
++            const bool dualSource = useDualSourceBlending(c.device);
+             targetBlend.blendEnabled = true;
+             targetBlend.srcBlend = dualSource ? RenderBlend::SRC1_ALPHA : RenderBlend::SRC_ALPHA;
+             targetBlend.dstBlend = dualSource ? RenderBlend::INV_SRC1_ALPHA : RenderBlend::INV_SRC_ALPHA;
+@@ -449,7 +481,7 @@
+         case RenderShaderFormat::SPIRV:
+             VSBlob = RasterVSDynamicBlobSPIRV;
+             VSBlobSize = uint32_t(std::size(RasterVSDynamicBlobSPIRV));
+-            if (device->getCapabilities().dualSourceBlending) {
++            if (useDualSourceBlending(device)) {
+                 PSBlob = useMSAA ? RasterPSDynamicMSBlobSPIRV : RasterPSDynamicBlobSPIRV;
+                 PSBlobSize = uint32_t(useMSAA ? std::size(RasterPSDynamicMSBlobSPIRV) : std::size(RasterPSDynamicBlobSPIRV));
+             }
+--- a/lib/rt64/src/render/rt64_raster_shader.h
++++ b/lib/rt64/src/render/rt64_raster_shader.h
+@@ -38,6 +38,18 @@
+ 
+         void initialize(bool dualSourceBlending);
+     };
++
++    // v0.2 (Mali): whether this device may use dual-source blending. The
++    // driver flag alone is not trustworthy — a driver can report
++    // dualSrcBlend and then reject the pipelines (Mali-G68). The SSSV
++    // "Modo seguro Mali" option (SSSV_MALI_SAFE_MODE=1, set before the
++    // shader cache is built) forces the no-dual-source (ND) variants, as
++    // does SSSV_FORCE_NO_DUAL_SOURCE=1. Use this helper everywhere the
++    // dual-source decision is made so the three places stay consistent:
++    // the optimizer cache, the per-draw pipeline blend factors, and the
++    // ubershader blob selection.
++    bool useDualSourceBlending(const RenderDevice *device);
++    bool maliSafeModeEnabled();
+ 
+     struct PipelineCreation {
+         RenderDevice *device;
+--- a/lib/rt64/src/render/rt64_raster_shader_cache.cpp
++++ b/lib/rt64/src/render/rt64_raster_shader_cache.cpp
+@@ -3,6 +3,8 @@
+ //
+ 
+ #include "rt64_raster_shader_cache.h"
++
++#include <cstdio>
+ 
+ #include "common/rt64_thread.h"
+ 
+@@ -65,6 +67,17 @@
+                 const RenderMultisampling multisampling = shaderCache->multisampling;
+                 std::unique_ptr<RasterShader> newShader = std::make_unique<RasterShader>(shaderCache->device, shaderDesc, uberPipelineLayout, shaderCache->shaderFormat, multisampling, shaderCache->shaderCompiler.get(), &shaderCache->optimizerCacheSPIRV);
+ 
++                // v0.2 (Mali): a shader whose pipeline could not be built
++                // used to fail silently — the draw was just skipped later.
++                // Log it so game.log says which shader descriptions the
++                // driver rejects.
++                if ((newShader->pipeline == nullptr) || !newShader->pipeline->isValid()) {
++                    fprintf(stderr, "RT64: raster shader failed for desc hash 0x%016llX (cycle %u, zCmp %u, zUpd %u, smooth %u).\n",
++                        (unsigned long long)shaderDesc.hash(), unsigned(shaderDesc.otherMode.cycleType()),
++                        unsigned(shaderDesc.otherMode.zCmp()), unsigned(shaderDesc.otherMode.zUpd()),
++                        unsigned(shaderDesc.flags.smoothShade));
++                }
++
+                 {
+                     const std::unique_lock<std::mutex> lock(shaderCache->GPUShadersMutex);
+                     shaderCache->GPUShaders[shaderDesc.hash()] = std::move(newShader);
+@@ -112,7 +125,15 @@
+ 
+         // Initialize the re-spirv optimizer cache.
+         if (shaderFormat == RenderShaderFormat::SPIRV) {
+-            optimizerCacheSPIRV.initialize(device->getCapabilities().dualSourceBlending);
++            // v0.2 (Mali): the dual-source decision goes through the helper
++            // so safe mode (SSSV_MALI_SAFE_MODE=1) forces the ND variants
++            // even when the driver claims dual-source blending.
++            const bool dualSource = useDualSourceBlending(device);
++            fprintf(stderr, "RT64: dual-source blending %s (driver reports %u, safe mode %s).\n",
++                dualSource ? "ON" : "OFF (ND variants)",
++                unsigned(device->getCapabilities().dualSourceBlending),
++                maliSafeModeEnabled() ? "on" : "off");
++            optimizerCacheSPIRV.initialize(dualSource);
+         }
+     }
+ 
+--- a/lib/rt64/src/render/rt64_framebuffer_renderer.cpp
++++ b/lib/rt64/src/render/rt64_framebuffer_renderer.cpp
+@@ -3,6 +3,9 @@
+ //
+ 
+ #include "rt64_framebuffer_renderer.h"
++
++#include <atomic>
++#include <cstdio>
+ 
+ #include "../include/rt64_extended_gbi.h"
+ 
+@@ -588,6 +591,11 @@
+         const RenderPipeline *previousPipeline = nullptr;
+         RenderRect previousScissor;
+         interop::RasterParams rasterParams;
++        // v0.2 (Mali, Fix D): count draws skipped for lack of a valid
++        // pipeline, so game.log can prove or rule out "every draw skipped".
++        uint32_t drawsTotal = 0;
++        uint32_t drawsSkippedNoPipeline = 0;
++        uint64_t firstSkippedShaderHash = 0;
+         RenderDescriptorSet *descRealFbSet = framebuffer.descRealFbSet->get();
+         RenderDescriptorSet *descDummyFbSet = framebuffer.descDummyFbSet->get();
+ 
+@@ -661,6 +669,7 @@
+ 
+                 const auto &triangles = drawCall.triangles;
+                 assert(triangles.pipeline != nullptr);
++                drawsTotal++;
+ 
+                 // Draw calls can sometimes end up with empty scissors and cause validation errors. We just skip them.
+                 if (triangles.scissor.isEmpty()) {
+@@ -668,8 +677,15 @@
+                 }
+ 
+                 // A draw no pipeline could be built for (a driver's shader compiler failing) is left out.
++                // v0.2 (Mali, Fix D): skip ONLY this draw (continue), never
++                // abort the whole scene (break): with break, one rejected
++                // pipeline blacked out the entire frame on Mali-G68.
+                 if ((triangles.pipeline == nullptr) || !triangles.pipeline->isValid()) {
+-                    break;
++                    if (drawsSkippedNoPipeline == 0) {
++                        firstSkippedShaderHash = triangles.shaderDesc.hash();
++                    }
++                    drawsSkippedNoPipeline++;
++                    continue;
+                 }
+ 
+                 // A new pass must be started if decals are required and something wrote to the depth buffer before this call.
+@@ -760,6 +776,18 @@
+             default:
+                 // Do nothing.
+                 break;
++            }
++        }
++
++        // v0.2 (Mali): report draws skipped for lack of a valid pipeline,
++        // one line per scene that lost draws — rate-limited after the first
++        // few scenes so game.log stays readable at 60 fps.
++        if (drawsSkippedNoPipeline > 0) {
++            static std::atomic<uint32_t> skippedScenesLogged{ 0 };
++            const uint32_t logged = skippedScenesLogged.fetch_add(1);
++            if ((logged < 10) || ((logged % 600) == 0)) {
++                fprintf(stderr, "RT64: scene: %u draw calls, %u skipped (no valid pipeline), first skipped shader hash 0x%016llX.\n",
++                    drawsTotal, drawsSkippedNoPipeline, (unsigned long long)firstSkippedShaderHash);
+             }
+         }
+ 
+--- a/lib/rt64/src/hle/rt64_state.cpp
++++ b/lib/rt64/src/hle/rt64_state.cpp
+@@ -4,8 +4,10 @@
+ 
+ #include "rt64_state.h"
+ 
++#include <atomic>
+ #include <cassert>
+ #include <cinttypes>
++#include <cstdio>
+ 
+ #include "im3d/im3d.h"
+ #include "im3d/im3d_math.h"
+@@ -1923,6 +1925,21 @@
+         if (fromEarlyPresent || viDifferent || fbChangesMade || screenChangesMade) {
+             // Push a new renderer event to the timeline for presenting this VI.
+             present.screenVI = newVI;
++
++            // v0.2 (Mali): one line per present proves the game thread is
++            // alive and sending VIs (vs. stuck before the first VI) and says
++            // which framebuffer the VI points at. Rate-limited: the first
++            // few, every VI change, and a heartbeat every 600 presents.
++            {
++                static std::atomic<uint32_t> presentsLogged{ 0 };
++                const uint32_t logged = presentsLogged.fetch_add(1);
++                if ((logged < 5) || viDifferent || ((logged % 600) == 0)) {
++                    fprintf(stderr, "RT64: present VI fb=0x%08X visible=%u size=%ux%u siz=%u early=%u.\n",
++                        screenFbAddress, unsigned(viVisible), screenFbSize.x, screenFbSize.y,
++                        unsigned(screenFbSiz), unsigned(fromEarlyPresent));
++                }
++            }
++
+             advancePresent(present, false);
+             ext.presentQueue->advanceToNextPresent();
+ 
+--- a/lib/rt64/src/hle/rt64_present_queue.cpp
++++ b/lib/rt64/src/hle/rt64_present_queue.cpp
+@@ -3,6 +3,9 @@
+ //
+ 
+ #include "rt64_present_queue.h"
++
++#include <atomic>
++#include <cstdio>
+ 
+ #include "common/rt64_thread.h"
+ #include "rhi/rt64_render_hooks.h"
+@@ -343,6 +346,18 @@
+                 commandList->setFramebuffer(swapChainFramebuffer);
+                 commandList->clearColor();
+ 
++                // v0.2 (Mali): a present with no color target is exactly the
++                // black screen the user sees — the swapchain is only cleared
++                // and nothing is drawn. Log it (rate-limited) with the VI
++                // framebuffer so it can be told apart from "no presents".
++                if (renderParams.texture == nullptr) {
++                    static std::atomic<uint32_t> emptyPresentsLogged{ 0 };
++                    const uint32_t logged = emptyPresentsLogged.fetch_add(1);
++                    if ((logged < 5) || ((logged % 600) == 0)) {
++                        fprintf(stderr, "RT64: VI present with empty color target (fb=0x%08X).\n", present.screenVI.fbAddress());
++                    }
++                }
++
+                 if (renderParams.texture != nullptr) {
+                     commandList->barriers(RenderBarrierStage::GRAPHICS, RenderTextureBarrier(renderParams.texture, RenderTextureLayout::SHADER_READ));
+                     viRenderer->render(renderParams);
+--- a/lib/rt64/src/render/rt64_native_target.cpp
++++ b/lib/rt64/src/render/rt64_native_target.cpp
+@@ -2,6 +2,8 @@
+ // RT64
+ //
+ 
++#include <atomic>
++#include <cstdio>
+ #include <cstring>
+ 
+ #include "rt64_native_target.h"
+@@ -67,6 +69,14 @@
+         // (older mobile ones) can't write from shaders: skipped there, rather than crashing.
+         // The same when the driver couldn't build the copy shaders at all.
+         if (!shaderLibrary->framebufferCopies || ((siz != G_IM_SIZ_32b) && !worker->device->getCapabilities().storageTexelBuffer8And16Bit)) {
++            // v0.2 (Mali): log skipped copies (rate-limited) so a missing
++            // effect can be traced to this fallback instead of guessed at.
++            static std::atomic<uint32_t> skippedCopiesLogged{ 0 };
++            const uint32_t logged = skippedCopiesLogged.fetch_add(1);
++            if ((logged < 5) || ((logged % 600) == 0)) {
++                fprintf(stderr, "RT64: skipped FB copy from RAM siz=%u fmt=%u %ux%u (no 8/16-bit texel buffers or copies disabled).\n",
++                    unsigned(siz), unsigned(fmt), width, height);
++            }
+             return 0;
+         }
+ 
+@@ -245,6 +255,13 @@
+         // then leaves RDRAM alone).
+         copyToNativeSkipped = !shaderLibrary->framebufferCopies || ((siz != G_IM_SIZ_32b) && !worker->device->getCapabilities().storageTexelBuffer8And16Bit);
+         if (copyToNativeSkipped) {
++            // v0.2 (Mali): log skipped copies (rate-limited); see copyFromRAM.
++            static std::atomic<uint32_t> skippedCopiesToNativeLogged{ 0 };
++            const uint32_t logged = skippedCopiesToNativeLogged.fetch_add(1);
++            if ((logged < 5) || ((logged % 600) == 0)) {
++                fprintf(stderr, "RT64: skipped FB copy to RAM siz=%u fmt=%u %ux%u (no 8/16-bit texel buffers or copies disabled).\n",
++                    unsigned(siz), unsigned(fmt), rowWidth, rowEnd - rowStart);
++            }
+             return;
+         }
+ 
+--- a/lib/rt64/src/hle/rt64_application.cpp
++++ b/lib/rt64/src/hle/rt64_application.cpp
+@@ -11,6 +11,7 @@
+ #include "common/rt64_dynamic_libraries.h"
+ #include "common/rt64_elapsed_timer.h"
+ #include "common/rt64_math.h"
++#include "render/rt64_raster_shader.h"
+ 
+ #if RT_ENABLED
+ #   include "res/bluenoise/LDR_64_64_64_RGB1.h"
+@@ -278,6 +279,27 @@
+ 
+             deviceDescription = device->getDescription();
+         }
++
++        // v0.2 (Mali): safe mode ("Modo seguro Mali", SSSV_MALI_SAFE_MODE=1,
++        // set by the launcher glue before the render context is built)
++        // forces the options Mali-G68 does not handle well off at startup,
++        // before any render target or shader is created: no MSAA and no HDR
++        // framebuffers. The no-dual-source part runs in the shader cache
++        // (see useDualSourceBlending) and the sprite part in the SSSV
++        // wrapper. The shader-retry block below is a second net for the
++        // same failures; safe mode avoids needing it.
++#   if defined(__ANDROID__)
++        if (maliSafeModeEnabled()) {
++            if (userConfig.antialiasing != UserConfiguration::Antialiasing::None) {
++                fprintf(stderr, "RT64: safe mode: MSAA forced off at startup.\n");
++                userConfig.antialiasing = UserConfiguration::Antialiasing::None;
++            }
++            if (userConfig.internalColorFormat != UserConfiguration::InternalColorFormat::Standard) {
++                fprintf(stderr, "RT64: safe mode: HDR forced off at startup.\n");
++                userConfig.internalColorFormat = UserConfiguration::InternalColorFormat::Standard;
++            }
++        }
++#   endif
+ 
+         // Detect if the application should use HDR framebuffers or not.
+         bool usesHDR;
+--- a/lib/rt64/src/contrib/plume/plume_vulkan.cpp
++++ b/lib/rt64/src/contrib/plume/plume_vulkan.cpp
+@@ -2434,8 +2434,18 @@
+         }
+ 
+         if (compatibleSurfaceFormats.empty()) {
+-            fprintf(stderr, "No compatible surface formats were found.\n");
+-            return;
++            // v0.2 (Android): the requested format (RGBA8 on Android) is not
++            // among this surface's formats. Rather than failing the swapchain
++            // outright (black screen / no start), fall back to the first
++            // format the surface offers — the VI and UI shaders render into
++            // the swapchain texture whatever its format is.
++            if (surfaceFormats.empty()) {
++                fprintf(stderr, "No compatible surface formats were found.\n");
++                return;
++            }
++            fprintf(stderr, "Requested surface format %d not supported, falling back to first available surface format %d.\n",
++                int(requestedFormat), int(surfaceFormats[0].format));
++            compatibleSurfaceFormats.emplace_back(surfaceFormats[0]);
+         }
+ 
+         // Pick the preferred color space, if not available, pick whatever first shows up on the list.
+@@ -4559,6 +4569,14 @@
+ #   endif
+         capabilities.geometryShader = deviceFeatures.features.geometryShader;
+         capabilities.dualSourceBlending = deviceFeatures.features.dualSrcBlend;
++        // v0.2 (Android): a driver can report dualSrcBlend and still have no
++        // dual-source attachments (maxFragmentDualSrcAttachments == 0) — the
++        // pipelines built with a second output would then be rejected.
++        // Trust the limit, not just the feature bit.
++        if (capabilities.dualSourceBlending && (physicalDeviceProperties.limits.maxFragmentDualSrcAttachments == 0)) {
++            fprintf(stderr, "Driver reports dual-source blending but maxFragmentDualSrcAttachments is 0: using ND variants.\n");
++            capabilities.dualSourceBlending = false;
++        }
+         if (!capabilities.dualSourceBlending) {
+             fprintf(stderr, "No dual source blending: alpha blending takes its factor from the color's alpha.\n");
+         }
+--- a/lib/RecompFrontend/recompui/src/config/ui_config_tab_graphics.cpp
++++ b/lib/RecompFrontend/recompui/src/config/ui_config_tab_graphics.cpp
+@@ -330,7 +330,14 @@
+                 "<br />"
+                 "<recomp-color primary>Note: This option won't be available if your GPU does not support programmable MSAA sample positions, as it is currently required to avoid rendering glitches.</recomp-color>",
+                 antialiasing_options,
++#if defined(__ANDROID__)
++                // v0.2 (Mali): MSAA defaults to off on Android — Mali-G68
++                // pays for it in fill rate, and «Modo seguro Mali» forces it
++                // off anyway. The user can still turn it on manually.
++                ultramodern::renderer::Antialiasing::None
++#else
+                 ultramodern::renderer::Antialiasing::MSAA2X
++#endif
+             );
+ 
+             config.add_enum_option(

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SSSV 1.0 FINAL (v2) — botón C abajo: flecha de nave. Mismo rediseño v2 que C arriba.
+     Beta preservada en ../ic_sssv_c_down.svg. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
+  <path d="M12 21.5 2.5 9.5H7.5V2.5h9V9.5h5Z" fill="#FFFFFF" stroke="#1E0B33" stroke-width="1.6" stroke-linejoin="round"/>
+  <path d="M8.5 5.7H15.5" stroke="#1E0B33" stroke-width="4.2" stroke-linecap="round"/>
+  <path d="M8.5 5.7H15.5" stroke="#E879F9" stroke-width="2.6" stroke-linecap="round"/>
+</svg>

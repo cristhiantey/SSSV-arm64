@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SSSV 1.0 FINAL (v2) — botón Z: rayo en zigzag.
+     Rediseño v2: rayo MÁS GRUESO y grande (llena la caja), banda fucsia superior
+     más ancha y dentro del rayo, outline oscuro grueso, sin el puntito suelto
+     (ruido a tamaño pequeño). Beta preservada en ../ic_sssv_z.svg. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
+  <path d="M15 2H7l5 8H6.5L10.5 22l1.3-7.5L17.5 8.5H12.3Z" fill="#FFFFFF" stroke="#1E0B33" stroke-width="1.6" stroke-linejoin="round"/>
+  <path d="M7 2h8l-1.5 3.5H9.2Z" fill="#E879F9"/>
+</svg>

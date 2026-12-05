@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SSSV 1.0-beta — paleta morada / espacial (reemplaza el naranja anterior).
+     Morado principal #8B5CF6, claro #A78BFA, profundo #150826, acento fucsia #E879F9.
+     El amarillo solo sobrevive como acento cálido del logo de Eve, nunca en la UI. -->
+<resources>
+    <color name="ic_launcher_background">#1B0B33</color>
+
+    <!-- Fondo -->
+    <color name="sssv_bg_deep">#150826</color>
+    <color name="sssv_bg">#1E0B33</color>
+    <color name="sssv_bg_soft">#2A1650</color>
+
+    <!-- Morados -->
+    <color name="sssv_purple">#8B5CF6</color>
+    <color name="sssv_purple_dark">#6D28D9</color>
+    <color name="sssv_purple_light">#A78BFA</color>
+    <color name="sssv_lavender">#C4B5FD</color>
+    <color name="sssv_fuchsia">#E879F9</color>
+    <color name="sssv_violet_soft">#C084FC</color>
+
+    <!-- Texto -->
+    <color name="sssv_text">#FFFFFF</color>
+    <color name="sssv_text_muted">#C4B5FD</color>
+    <color name="sssv_text_faint">#9A8AC2</color>
+
+    <!-- Tarjetas y bordes -->
+    <color name="sssv_card">#33205E</color>
+    <color name="sssv_border">#7C3AED</color>
+</resources>

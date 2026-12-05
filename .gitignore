@@ -1,0 +1,31 @@
+# ROMs y assets del juego: NUNCA se suben
+*.z64
+*.n64
+*.v64
+*.z64.*
+rom.z64
+# Keystores y claves
+*.keystore
+*.jks
+*.pem
+*.key
+# Salidas de build y APKs en el repo (los APK van como assets de la release, no en el árbol)
+*.apk
+*.aab
+*.idsig
+# Build / CMake / Gradle
+build/
+out/
+*.o
+*.so
+CMakeCache.txt
+CMakeFiles/
+# Logs y carpetas de usuario
+*.log
+logs/
+SSSVRecompiled/
+touch_layout.json
+.rom_validated
+# Sistema
+.DS_Store
+Thumbs.db

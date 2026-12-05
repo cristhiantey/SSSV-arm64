@@ -1,0 +1,240 @@
+--- a/include/sssv_config.h
++++ b/include/sssv_config.h
+@@ -55,6 +55,14 @@
+     };
+     TextureQuality get_texture_quality();
+ 
++    // 1.0-beta (Mali): "Texturas seguras" — diagnostic toggle for striped /
++    // corrupt textures (ground planes, HUD background, sprites on Mali-G68).
++    // Forces the safest live texture levers: no framebuffer copies, no
++    // three-point filtering, nearest filtering, original sprites. It does
++    // NOT change resolution, MSAA or HDR (unlike "Modo previa"). Default
++    // off: if the stripes disappear with it on, the culprit is one of those
++    // levers; if they stay, it is in the TMEM decode / raw-TMEM path.
++    bool get_safe_textures_enabled();
+ 
+     // v0.3 (Mali): host side of the draw-distance bridge to the game
+     // patches (recomp_get_draw_distance_mode, loaded function 0x8F00000C):
+--- a/src/game/config.cpp
++++ b/src/game/config.cpp
+@@ -83,6 +83,9 @@
+         { TextureQualityOption::Smooth, "Smooth", "Suave" }
+     };
+ 
++    // 1.0-beta (Mali): safe textures — diagnostic toggle for the striped
++    // textures seen in the v0.4 capture (ground planes, HUD, sprites).
++    constexpr const char* SafeTexturesOptionId = "sssv_safe_textures";
+ }
+ 
+ void init_config() {
+@@ -204,6 +207,23 @@
+         TextureQualityOption::Smooth
+ #endif
+     );
++    // 1.0-beta (Mali): safe textures. Diagnostic toggle for the striped /
++    // corrupt textures of the v0.4 capture (suelo, HUD, sprites): forces
++    // the safest live texture levers without touching resolution, MSAA or
++    // HDR. If the stripes disappear with it on, the culprit is one of the
++    // forced levers (framebuffer copies, three-point filtering, texture
++    // filtering, sprite upscaling); if they stay, it is in the TMEM decode
++    // / raw-TMEM path, and the game.log tile summary will say which tiles
++    // those are. Applies live, no restart.
++    graphics_config.add_bool_option(
++        SafeTexturesOptionId,
++        "Texturas seguras (Mali)",
++        "Prueba para texturas con rayas multicolor (suelo, HUD, sprites) en Mali-G68: desactiva las copias de framebuffer y el filtrado de tres puntos, y fuerza filtrado cercano y sprites originales."
++        "<br />"
++        "<br />"
++        "No cambia la resolución, el MSAA ni el HDR (para eso está «Modo previa»). Si las rayas desaparecen con esta opción, el problema estaba en uno de esos caminos; si siguen, el problema está en la decodificación de texturas y el game.log dirá qué tipo de textura es. Se aplica en cuanto cambias la opción, sin reiniciar.",
++        false
++    );
+     recompui::config::create_controls_tab();
+     recompui::config::create_sound_tab();
+     recompui::config::create_mods_tab();
+@@ -376,6 +396,19 @@
+     }
+ }
+ 
++bool get_safe_textures_enabled() {
++    try {
++        recomp::config::Config& graphics_config = recompui::config::get_graphics_config();
++        if (!graphics_config.has_option(SafeTexturesOptionId)) {
++            return false;
++        }
++
++        return std::get<bool>(graphics_config.get_option_value(SafeTexturesOptionId));
++    }
++    catch (const std::exception&) {
++        return false;
++    }
++}
+ 
+ void on_init(uint8_t* rdram, recomp_context* ctx) {
+     (void)rdram;
+--- a/src/main/main.cpp
++++ b/src/main/main.cpp
+@@ -711,6 +711,9 @@
+     // v0.3: last draw-distance mode pushed to the game patches
+     // (0 = near, 1 = far); 0xFFFFFFFF = not pushed yet.
+     uint32_t lastDrawDistanceMode = 0xFFFFFFFFu;
++    // 1.0-beta: last "Texturas seguras" state, so its one-line log only
++    // fires when the option actually flips.
++    bool lastSafeTextures = false;
+ 
+     // v0.3: the minimal render ("Modo previa") is active when the user
+     // turned preview mode on OR the automatic fallback fired.
+@@ -724,7 +727,7 @@
+     bool refresh_sprite_upscaling() {
+         // 1.0-beta: "Texturas seguras" also forces Original sprites, like
+         // the minimal render does.
+-        const bool wanted = sssv::get_2d_sprite_upscaling_enabled() && !minimal_render_active();
++        const bool wanted = sssv::get_2d_sprite_upscaling_enabled() && !minimal_render_active() && !sssv::get_safe_textures_enabled();
+         if (wanted == s2dSpriteUpscalingEnabled) {
+             return false;
+         }
+@@ -779,6 +782,19 @@
+         bool resolutionChanged = false;
+         const bool maliSafe = sssv::get_mali_safe_mode_enabled();
+         const bool minimal = minimal_render_active();
++        // 1.0-beta: "Texturas seguras" — diagnostic toggle for the striped
++        // textures of the v0.4 capture. It forces the same texture levers
++        // as the minimal render (nearest filtering, no framebuffer copies,
++        // no three-point filtering, original sprites via
++        // refresh_sprite_upscaling) but leaves resolution, MSAA and HDR
++        // alone, so the test isolates the texture paths.
++        const bool safeTextures = sssv::get_safe_textures_enabled();
++        if (safeTextures != lastSafeTextures) {
++            fprintf(stderr, "[SSSV][MALI] texturas seguras %s: sin copias de framebuffer, sin filtrado de tres puntos, filtrado cercano, sprites originales (resolucion, MSAA y HDR sin cambios).\n",
++                safeTextures ? "ACTIVADAS" : "desactivadas");
++            lastSafeTextures = safeTextures;
++            changed = true;
++        }
+ 
+         // Draw distance (v0.3): push the option to the game patches through
+         // the loaded function (0x8F00000C). The patches read it once per
+@@ -796,8 +812,9 @@
+ 
+         // Texture filtering (VI present path reads userConfig.filtering).
+         // The minimal render forces Nearest: the simplest present path.
++        // 1.0-beta: "Texturas seguras" forces Nearest too.
+         RT64::UserConfiguration::Filtering targetFiltering = RT64::UserConfiguration::Filtering::AntiAliasedPixelScaling;
+-        if (minimal) {
++        if (minimal || safeTextures) {
+             targetFiltering = RT64::UserConfiguration::Filtering::Nearest;
+         }
+         else {
+@@ -823,7 +840,7 @@
+         // the first thing the driver skips, and the game still draws without
+         // it (it only loses copied effects, transitions and HUD).
+         if (app->shaderLibrary != nullptr) {
+-            const bool targetCopies = !minimal && (sssv::get_framebuffer_copy_mode() == sssv::FramebufferCopyMode::Automatic);
++            const bool targetCopies = !minimal && !safeTextures && (sssv::get_framebuffer_copy_mode() == sssv::FramebufferCopyMode::Automatic);
+             if (app->shaderLibrary->framebufferCopies != targetCopies) {
+                 app->shaderLibrary->framebufferCopies = targetCopies;
+                 fprintf(stderr, "[SSSV][MALI] framebuffer copies %s\n", targetCopies ? "automatic" : "DISABLED by option");
+@@ -845,8 +862,9 @@
+ 
+         // Texture quality (v0.3): three-point texture filtering. The
+         // minimal render forces it off (exact N64 sampling, cheapest).
++        // 1.0-beta: "Texturas seguras" forces it off too.
+         {
+-            const bool targetThreePoint = !minimal && (sssv::get_texture_quality() == sssv::TextureQuality::Smooth);
++            const bool targetThreePoint = !minimal && !safeTextures && (sssv::get_texture_quality() == sssv::TextureQuality::Smooth);
+             if (app->userConfig.threePointFiltering != targetThreePoint) {
+                 app->userConfig.threePointFiltering = targetThreePoint;
+                 fprintf(stderr, "[SSSV][MALI] three-point texture filtering %s\n", targetThreePoint ? "on (suave)" : "off (original)");
+--- a/lib/rt64/src/render/rt64_framebuffer_renderer.cpp
++++ b/lib/rt64/src/render/rt64_framebuffer_renderer.cpp
+@@ -5,6 +5,7 @@
+ #include "rt64_framebuffer_renderer.h"
+ 
+ #include <atomic>
++#include <cinttypes>
+ #include <cstdio>
+ 
+ #include "../include/rt64_extended_gbi.h"
+@@ -305,7 +306,24 @@
+                 bool textureReplaced = false;
+                 bool hasMipmaps = false;
+                 bool shiftedByHalf = false;
+-                textureCache->useTexture(callTile.tmemHashOrID, submissionFrame, textureIndex, gpuTile.tcScale, gpuTile.textureDimensions, textureReplaced, hasMipmaps, shiftedByHalf);
++                const bool textureFound = textureCache->useTexture(callTile.tmemHashOrID, submissionFrame, textureIndex, gpuTile.tcScale, gpuTile.textureDimensions, textureReplaced, hasMipmaps, shiftedByHalf);
++
++                // 1.0-beta (Mali): a missing texture is silent today — the
++                // tile then samples cache index 0, i.e. an arbitrary other
++                // texture, which on Mali-G68 shows as rainbow stripes
++                // instead of the intended image. Log it (rate-limited) so
++                // the game.log can prove or rule out this path for the
++                // striped ground planes / HUD of the v0.4 capture.
++                if (!textureFound) {
++                    static std::atomic<uint32_t> missingTextureLogged{ 0 };
++                    const uint32_t logged = missingTextureLogged.fetch_add(1);
++                    if ((logged < 5) || ((logged % 600) == 0)) {
++                        fprintf(stderr, "RT64: texture cache MISS for tile hash 0x%016" PRIx64 " (fmt=%u siz=%u line=%u %ux%u rawTMEM=%u): sampling cache index 0 instead.\n",
++                            callTile.tmemHashOrID, unsigned(callTile.loadTile.fmt), unsigned(callTile.loadTile.siz),
++                            unsigned(callTile.loadTile.line), unsigned(callTile.sampleWidth), unsigned(callTile.sampleHeight),
++                            unsigned(callTile.rawTMEM ? 1 : 0));
++                    }
++                }
+ 
+                 // Describe the GPU tile for a regular texture.
+                 gpuTile.ulScale.x = gpuTile.tcScale.x;
+--- a/lib/rt64/src/hle/rt64_state.cpp
++++ b/lib/rt64/src/hle/rt64_state.cpp
+@@ -913,6 +913,56 @@
+             }
+         }
+ 
++        // 1.0-beta (Mali): per-workload tile summary for the striped
++        // textures of the v0.4 capture (ground planes, HUD, sprites).
++        // rawTMEM tiles sample the 4 KB TMEM directly in the pixel shader
++        // (big mask / wrap, e.g. a large repeating ground texture) and
++        // tile-copy tiles sample a framebuffer copy — the two paths most
++        // likely to show garbage on Mali-G68 if their descriptor slot holds
++        // the wrong image. Rate-limited: first few workloads that have any,
++        // then a heartbeat every 600th.
++        {
++            uint32_t rawTMEMCount = 0;
++            uint32_t tileCopyCount = 0;
++            int32_t firstRawTMEM = -1;
++            int32_t firstTileCopy = -1;
++            for (size_t t = 0; t < callTileCount; t++) {
++                const DrawCallTile &callTile = workload.drawData.callTiles[t];
++                if (!callTile.valid) {
++                    continue;
++                }
++                if (callTile.rawTMEM) {
++                    if (firstRawTMEM < 0) {
++                        firstRawTMEM = int32_t(t);
++                    }
++                    rawTMEMCount++;
++                }
++                if (callTile.tileCopyUsed) {
++                    if (firstTileCopy < 0) {
++                        firstTileCopy = int32_t(t);
++                    }
++                    tileCopyCount++;
++                }
++            }
++            if ((rawTMEMCount > 0) || (tileCopyCount > 0)) {
++                static std::atomic<uint32_t> tileSummaryLogged{ 0 };
++                const uint32_t logged = tileSummaryLogged.fetch_add(1);
++                if ((logged < 5) || ((logged % 600) == 0)) {
++                    if (firstRawTMEM >= 0) {
++                        const DrawCallTile &tile = workload.drawData.callTiles[size_t(firstRawTMEM)];
++                        fprintf(stderr, "RT64: tiles: %zu total, %u rawTMEM, %u tileCopy; first rawTMEM tile #%d fmt=%u siz=%u line=%u tmem=0x%03X %ux%u.\n",
++                            callTileCount, rawTMEMCount, tileCopyCount, firstRawTMEM,
++                            unsigned(tile.loadTile.fmt), unsigned(tile.loadTile.siz), unsigned(tile.loadTile.line),
++                            unsigned(tile.loadTile.tmem), unsigned(tile.sampleWidth), unsigned(tile.sampleHeight));
++                    }
++                    else {
++                        fprintf(stderr, "RT64: tiles: %zu total, %u rawTMEM, %u tileCopy.\n",
++                            callTileCount, rawTMEMCount, tileCopyCount);
++                    }
++                }
++            }
++        }
++
+         // Fill out all the rendering data for the framebuffer pairs that will be uploaded.
+         const UserConfiguration::Upscale2D upscale2D = ext.userConfig->upscale2D;
+         const bool scaleLOD = ext.enhancementConfig->textureLOD.scale;

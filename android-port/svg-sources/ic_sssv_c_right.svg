@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SSSV 1.0-beta — botón C derecha: chevrón de nave con estela. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
+  <path d="M20.5 12 8.5 4v4.6h-5v6.8h5V20z" fill="#FFFFFF"/>
+  <path d="M5.5 9v6" stroke="#E879F9" stroke-width="1.6" stroke-linecap="round"/>
+</svg>

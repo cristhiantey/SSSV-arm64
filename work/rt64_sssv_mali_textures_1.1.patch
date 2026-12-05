@@ -1,0 +1,352 @@
+# rt64_sssv_mali_textures_1.1.patch — SSSV arm64 1.1.1: Fix A / Fix B / Fix C
+# (texturas Mali-G68) + interruptor temporal de Fix A.
+#
+# Generado por work/make_rt64_textures_patch_1.1.1.py (ver su cabecera para
+# el método: upstream por diff mínimo construido, rt64 por git diff
+# filtrado por marcador). Rutas relativas a
+# ~/workspace/sssv-recompilado-apk/upstream/: aplicar con
+#   cd upstream && patch -p1 < ../work/rt64_sssv_mali_textures_1.1.patch
+#
+# Contenido:
+#  Fix A (rt64_state.cpp): la re-evaluación rawTMEM por coordenadas reales
+#    se aplica a TODOS los tiles rawTMEM con rango finito (antes solo a los
+#    "grandes" por bigTextureCheck, FIXME upstream). Con SSSV_FIX_A_RAWTEM=0
+#    vuelve al guarda upstream. La opción sssv_fix_a_rawtmem (default ON,
+#    independiente de "Texturas seguras") se publica por entorno desde
+#    main.cpp (create_render_context + apply_mali_render_options, en vivo).
+#  Fix B (rt64_framebuffer_renderer.cpp): un MISS de caché ya no muestrea
+#    el índice 0: en modo compacto (Mali) liga el slot reservado en blanco
+#    con rawTMEM=false. El log distingue modo compacto (blank) de modo no
+#    compacto (sigue muestreando el índice 0).
+#  Fix C (rt64_state.cpp): el log "RT64: tiles:" cuenta solo tiles válidos
+#    y detalla el primer tileCopy igual que el primer rawTMEM.
+#
+# PRERREQUISITO: Fix B usa compactIndex()/compactTextures/
+# compactTextureLimit, del camino compacto Mali (otros hunks del diff sin
+# commitear de rt64). Este parche se aplica SOBRE el árbol rt64 con el
+# resto de cambios Mali ya aplicados, no sobre upstream limpio.
+# "Texturas seguras" sigue OFF por defecto (no se toca en este parche).
+#
+diff --git a/include/sssv_config.h b/include/sssv_config.h
+--- a/include/sssv_config.h
++++ b/include/sssv_config.h
+@@ -64,6 +64,10 @@
+     // levers; if they stay, it is in the TMEM decode / raw-TMEM path.
+     bool get_safe_textures_enabled();
+ 
++    // 1.1.1 (B8): interruptor temporal de Fix A (re-evaluación rawTMEM por
++    // coordenadas reales). Default ON, independiente de "Texturas seguras".
++    // Se publica a RT64 por entorno (SSSV_FIX_A_RAWTEM) desde main.cpp.
++    bool get_fix_a_rawtmem_enabled();
+ 
+     // v0.3 (Mali): host side of the draw-distance bridge to the game
+     // patches (recomp_get_draw_distance_mode, loaded function 0x8F00000C):
+diff --git a/src/game/config.cpp b/src/game/config.cpp
+--- a/src/game/config.cpp
++++ b/src/game/config.cpp
+@@ -86,6 +86,11 @@
+     // 1.0-beta (Mali): safe textures — diagnostic toggle for the striped
+     // textures seen in the v0.4 capture (ground planes, HUD, sprites).
+     constexpr const char* SafeTexturesOptionId = "sssv_safe_textures";
++    // 1.1.1 (B8): interruptor temporal de Fix A (re-evaluación rawTMEM por
++    // coordenadas reales, rt64_state.cpp). Default ON, independiente de
++    // "Texturas seguras" (que sigue OFF y no toca rawTMEM): permite el A/B
++    // en teléfono del fix sin tocar el resto de palancas.
++    constexpr const char* FixARawTMEMOptionId = "sssv_fix_a_rawtmem";
+ }
+ 
+ void init_config() {
+@@ -224,6 +229,16 @@
+         "No cambia la resolución, el MSAA ni el HDR (para eso está «Modo previa»). Si las rayas desaparecen con esta opción, el problema estaba en uno de esos caminos; si siguen, el problema está en la decodificación de texturas y el game.log dirá qué tipo de textura es. Se aplica en cuanto cambias la opción, sin reiniciar.",
+         false
+     );
++    // 1.1.1 (B8): Fix A, separado de "Texturas seguras" para el A/B.
++    graphics_config.add_bool_option(
++        FixARawTMEMOptionId,
++        "Reevaluar texturas (Fix A)",
++        "Prueba temporal para texturas con rayas: re-evalúa cada textura con su rango real de coordenadas para decidir si de verdad necesita leerse como TMEM cruda. Con esta opción, los sprites pequeños y el HUD que estaban mal clasificados se decodifican como texturas normales; los suelos grandes de verdad siguen como TMEM cruda."
++        "<br />"
++        "<br />"
++        "Apagada, vuelve al comportamiento original (solo se re-evalúan las texturas grandes). Si con la opción apagada las rayas vuelven y encendida se van, el Fix A es el que las cura. Se aplica en cuanto cambias la opción, sin reiniciar.",
++        true
++    );
+     recompui::config::create_controls_tab();
+     recompui::config::create_sound_tab();
+     recompui::config::create_mods_tab();
+@@ -410,6 +425,21 @@
+     }
+ }
+ 
++// 1.1.1 (B8): Fix A ON por defecto (también si la opción aún no existe:
++// instalaciones que vienen de 1.1 sin el ajuste guardado).
++bool get_fix_a_rawtmem_enabled() {
++    try {
++        recomp::config::Config& graphics_config = recompui::config::get_graphics_config();
++        if (!graphics_config.has_option(FixARawTMEMOptionId)) {
++            return true;
++        }
++
++        return std::get<bool>(graphics_config.get_option_value(FixARawTMEMOptionId));
++    }
++    catch (const std::exception&) {
++        return true;
++    }
++}
+ 
+ void on_init(uint8_t* rdram, recomp_context* ctx) {
+     (void)rdram;
+diff --git a/src/main/main.cpp b/src/main/main.cpp
+--- a/src/main/main.cpp
++++ b/src/main/main.cpp
+@@ -820,6 +820,10 @@
+     // 1.0-beta: last "Texturas seguras" state, so its one-line log only
+     // fires when the option actually flips.
+     bool lastSafeTextures = false;
++    // 1.1.1 (B8): último estado publicado del interruptor de Fix A
++    // (sssv_fix_a_rawtmem, default ON). RT64 lo lee por entorno
++    // (SSSV_FIX_A_RAWTEM) en cada workload, así que se publica en vivo.
++    bool lastFixA = true;
+ 
+     // v0.3: the minimal render ("Modo previa") is active when the user
+     // turned preview mode on OR the automatic fallback fired.
+@@ -902,6 +906,21 @@
+             changed = true;
+         }
+ 
++        // 1.1.1 (B8): interruptor temporal de Fix A (re-evaluación
++        // rawTMEM por coordenadas reales), default ON, independiente de
++        // "Texturas seguras". Se publica por entorno para RT64 en cada
++        // cambio: con OFF, RT64 vuelve al guarda upstream
++        // (bigTextureCheck) y el A/B en teléfono aísla el fix.
++        {
++            const bool fixA = sssv::get_fix_a_rawtmem_enabled();
++            setenv("SSSV_FIX_A_RAWTEM", fixA ? "1" : "0", 1);
++            if (fixA != lastFixA) {
++                fprintf(stderr, "[SSSV][MALI] fix A rawTMEM %s (re-evaluacion por coordenadas reales).\n",
++                    fixA ? "ACTIVADO" : "DESACTIVADO");
++                lastFixA = fixA;
++                changed = true;
++            }
++        }
+ 
+         // Draw distance (v0.3): push the option to the game patches through
+         // the loaded function (0x8F00000C). The patches read it once per
+@@ -1525,6 +1544,8 @@
+             {
+                 const bool mali_safe = sssv::get_mali_safe_mode_enabled();
+                 setenv("SSSV_MALI_SAFE_MODE", mali_safe ? "1" : "0", 1);
++                // 1.1.1 (B8): Fix A también desde el primer workload.
++                setenv("SSSV_FIX_A_RAWTEM", sssv::get_fix_a_rawtmem_enabled() ? "1" : "0", 1);
+                 fprintf(stdout, "[SSSV][MALI] safe mode %s (SSSV_MALI_SAFE_MODE=%s)\n",
+                     mali_safe ? "ON" : "OFF", mali_safe ? "1" : "0");
+                 fflush(stdout);
+diff --git a/lib/rt64/src/hle/rt64_state.cpp b/lib/rt64/src/hle/rt64_state.cpp
+index a951c56..d1725f8 100644
+--- a/lib/rt64/src/hle/rt64_state.cpp
++++ b/lib/rt64/src/hle/rt64_state.cpp
+@@ -4,8 +4,11 @@
+ 
+ #include "rt64_state.h"
+ 
++#include <atomic>
+ #include <cassert>
+ #include <cinttypes>
++#include <cstdio>
++#include <cstdlib>
+ 
+ #include "im3d/im3d.h"
+ #include "im3d/im3d_math.h"
+@@ -894,13 +897,34 @@ namespace RT64 {
+ 
+             // Determine if the use of raw TMEM is still required with the texture coordinates that were found.
+             if (callTile.rawTMEM) {
+-                // FIXME: A safety check to only do this on textures that were determined to be big was added until the
+-                // correctness of the texcoord determination can be guaranteed to not cause issues elsewhere.
++                // 1.1 (Fix A, Mali): antes esto solo se re-evaluaba para
++                // texturas "grandes" (bigTextureCheck, FIXME del código):
++                // un sprite pequeño sin máscara quedaba clasificado
++                // rawTMEM para siempre y se muestreaba con sampleTMEM en
++                // vez de decodificarse (rayas en Mali-G68).
++                // 1.1.1 (B8): interruptor temporal SSSV_FIX_A_RAWTEM
++                // (publicado por main.cpp desde la opción
++                // sssv_fix_a_rawtmem, default ON, independiente de
++                // "Texturas seguras"). Con Fix A ON se re-evalúa para
++                // TODOS los tiles rawTMEM, pero solo se limpia el flag
++                // cuando el rango trackeado es finito: si el rango falló
++                // (INT_MIN/INT_MAX), el tile se queda rawTMEM, como antes.
++                // Con Fix A OFF se vuelve al guarda upstream
++                // (bigTextureCheck): solo las texturas estimadas como
++                // grandes se re-evalúan. Un suelo grande de verdad sigue
++                // rawTMEM en ambos casos (eso es trabajo de la 1.2).
++                const char* fixAEnv = std::getenv("SSSV_FIX_A_RAWTEM");
++                const bool fixAEnabled = (fixAEnv == nullptr) || (fixAEnv[0] != '0');
+                 const bool bigTextureCheck = (callTile.sampleWidth > 0x1000) || (callTile.sampleHeight > 0x1000);
+-                if (bigTextureCheck) {
+-                    callTile.sampleWidth = maxTexcoord.x;
+-                    callTile.sampleHeight = maxTexcoord.y;
+-                    callTile.rawTMEM = TMEMHasher::requiresRawTMEM(callTile.loadTile, maxTexcoord.x, maxTexcoord.y);
++                if (fixAEnabled || bigTextureCheck) {
++                    const bool finiteRange =
++                        (maxTexcoord.x >= 0) && (maxTexcoord.x < 0x10000) &&
++                        (maxTexcoord.y >= 0) && (maxTexcoord.y < 0x10000);
++                    if (finiteRange) {
++                        callTile.sampleWidth = maxTexcoord.x;
++                        callTile.sampleHeight = maxTexcoord.y;
++                        callTile.rawTMEM = TMEMHasher::requiresRawTMEM(callTile.loadTile, maxTexcoord.x, maxTexcoord.y);
++                    }
+                 }
+             }
+ 
+@@ -911,6 +935,70 @@ namespace RT64 {
+             }
+         }
+ 
++        // 1.0-beta (Mali): per-workload tile summary for the striped
++        // textures of the v0.4 capture (ground planes, HUD, sprites).
++        // rawTMEM tiles sample the 4 KB TMEM directly in the pixel shader
++        // (big mask / wrap, e.g. a large repeating ground texture) and
++        // tile-copy tiles sample a framebuffer copy — the two paths most
++        // likely to show garbage on Mali-G68 if their descriptor slot holds
++        // the wrong image. Rate-limited: first few workloads that have any,
++        // then a heartbeat every 600th.
++        {
++            uint32_t rawTMEMCount = 0;
++            uint32_t tileCopyCount = 0;
++            uint32_t validTileCount = 0;
++            int32_t firstRawTMEM = -1;
++            int32_t firstTileCopy = -1;
++            for (size_t t = 0; t < callTileCount; t++) {
++                const DrawCallTile &callTile = workload.drawData.callTiles[t];
++                if (!callTile.valid) {
++                    continue;
++                }
++                validTileCount++;
++                if (callTile.rawTMEM) {
++                    if (firstRawTMEM < 0) {
++                        firstRawTMEM = int32_t(t);
++                    }
++                    rawTMEMCount++;
++                }
++                if (callTile.tileCopyUsed) {
++                    if (firstTileCopy < 0) {
++                        firstTileCopy = int32_t(t);
++                    }
++                    tileCopyCount++;
++                }
++            }
++            if ((rawTMEMCount > 0) || (tileCopyCount > 0)) {
++                static std::atomic<uint32_t> tileSummaryLogged{ 0 };
++                const uint32_t logged = tileSummaryLogged.fetch_add(1);
++                if ((logged < 5) || ((logged % 600) == 0)) {
++                    if (firstRawTMEM >= 0) {
++                        const DrawCallTile &tile = workload.drawData.callTiles[size_t(firstRawTMEM)];
++                        fprintf(stderr, "RT64: tiles: %u validas, %u rawTMEM, %u tileCopy; first rawTMEM tile #%d fmt=%u siz=%u line=%u tmem=0x%03X %ux%u.\n",
++                            validTileCount, rawTMEMCount, tileCopyCount, firstRawTMEM,
++                            unsigned(tile.loadTile.fmt), unsigned(tile.loadTile.siz), unsigned(tile.loadTile.line),
++                            unsigned(tile.loadTile.tmem), unsigned(tile.sampleWidth), unsigned(tile.sampleHeight));
++                    }
++                    else if (firstTileCopy >= 0) {
++                        // 1.1 (Fix C): antes esta rama solo imprimía los
++                        // contadores y un HUD por tile-copy quedaba sin
++                        // diagnosticar. Detallar el primer tile-copy igual
++                        // que el primer rawTMEM.
++                        const DrawCallTile &tile = workload.drawData.callTiles[size_t(firstTileCopy)];
++                        fprintf(stderr, "RT64: tiles: %u validas, %u rawTMEM, %u tileCopy; first tileCopy tile #%d fmt=%u siz=%u line=%u tmem=0x%03X %ux%u copy %ux%u.\n",
++                            validTileCount, rawTMEMCount, tileCopyCount, firstTileCopy,
++                            unsigned(tile.loadTile.fmt), unsigned(tile.loadTile.siz), unsigned(tile.loadTile.line),
++                            unsigned(tile.loadTile.tmem), unsigned(tile.sampleWidth), unsigned(tile.sampleHeight),
++                            unsigned(tile.tileCopyWidth), unsigned(tile.tileCopyHeight));
++                    }
++                    else {
++                        fprintf(stderr, "RT64: tiles: %u validas, %u rawTMEM, %u tileCopy.\n",
++                            validTileCount, rawTMEMCount, tileCopyCount);
++                    }
++                }
++            }
++        }
++
+         // Fill out all the rendering data for the framebuffer pairs that will be uploaded.
+         const UserConfiguration::Upscale2D upscale2D = ext.userConfig->upscale2D;
+         const bool scaleLOD = ext.enhancementConfig->textureLOD.scale;
+diff --git a/lib/rt64/src/render/rt64_framebuffer_renderer.cpp b/lib/rt64/src/render/rt64_framebuffer_renderer.cpp
+index b9955c4..a4ac000 100644
+--- a/lib/rt64/src/render/rt64_framebuffer_renderer.cpp
++++ b/lib/rt64/src/render/rt64_framebuffer_renderer.cpp
+@@ -4,6 +4,10 @@
+ 
+ #include "rt64_framebuffer_renderer.h"
+ 
++#include <atomic>
++#include <cinttypes>
++#include <cstdio>
++
+ #include "../include/rt64_extended_gbi.h"
+ 
+ #include "common/rt64_elapsed_timer.h"
+@@ -258,20 +306,64 @@ namespace RT64 {
+                 bool textureReplaced = false;
+                 bool hasMipmaps = false;
+                 bool shiftedByHalf = false;
+-                textureCache->useTexture(callTile.tmemHashOrID, submissionFrame, textureIndex, gpuTile.tcScale, gpuTile.textureDimensions, textureReplaced, hasMipmaps, shiftedByHalf);
++                const bool textureFound = textureCache->useTexture(callTile.tmemHashOrID, submissionFrame, textureIndex, gpuTile.tcScale, gpuTile.textureDimensions, textureReplaced, hasMipmaps, shiftedByHalf);
++
++                // 1.0-beta (Mali): a missing texture is silent today — the
++                // tile then samples cache index 0, i.e. an arbitrary other
++                // texture, which on Mali-G68 shows as rainbow stripes
++                // instead of the intended image. Log it (rate-limited) so
++                // the game.log can prove or rule out this path for the
++                // striped ground planes / HUD of the v0.4 capture.
++                // 1.1 (Fix B): además de loguearlo, el tile en falta ya no
++                // muestrea el índice 0: en modo compacto (Mali, 1024
++                // slots) liga el slot reservado en blanco (el mismo que
++                // usa el overflow del array compacto, siempre ligado al
++                // dummy en updateShaderDescriptorSet) y con rawTMEM=false
++                // (el dummy es un target 2D, no TMEM 1D). La superficie
++                // se ve en blanco ("falta") en vez de con basura.
++                bool textureMissing = false;
++                if (!textureFound) {
++                    textureMissing = true;
++                    static std::atomic<uint32_t> missingTextureLogged{ 0 };
++                    const uint32_t logged = missingTextureLogged.fetch_add(1);
++                    if ((logged < 5) || ((logged % 600) == 0)) {
++                        // 1.1.1 (B8): el mensaje anterior decía "drawing
++                        // blank instead of cache index 0" también en modo
++                        // NO compacto, donde el tile sigue muestreando el
++                        // índice 0 (solo el modo compacto liga el slot en
++                        // blanco, abajo). Decir lo que pasa de verdad en
++                        // cada modo.
++                        if (compactTextures && (compactTextureLimit > 1)) {
++                            fprintf(stderr, "RT64: texture cache MISS for tile hash 0x%016" PRIx64 " (fmt=%u siz=%u line=%u %ux%u rawTMEM=%u): drawing blank dummy slot instead of cache index 0 (compact mode).\n",
++                                callTile.tmemHashOrID, unsigned(callTile.loadTile.fmt), unsigned(callTile.loadTile.siz),
++                                unsigned(callTile.loadTile.line), unsigned(callTile.sampleWidth), unsigned(callTile.sampleHeight),
++                                unsigned(callTile.rawTMEM ? 1 : 0));
++                        }
++                        else {
++                            fprintf(stderr, "RT64: texture cache MISS for tile hash 0x%016" PRIx64 " (fmt=%u siz=%u line=%u %ux%u rawTMEM=%u): sampling cache index 0 (non-compact mode: no blank slot).\n",
++                                callTile.tmemHashOrID, unsigned(callTile.loadTile.fmt), unsigned(callTile.loadTile.siz),
++                                unsigned(callTile.loadTile.line), unsigned(callTile.sampleWidth), unsigned(callTile.sampleHeight),
++                                unsigned(callTile.rawTMEM ? 1 : 0));
++                        }
++                    }
++                }
+ 
+                 // Describe the GPU tile for a regular texture.
+                 gpuTile.ulScale.x = gpuTile.tcScale.x;
+                 gpuTile.ulScale.y = gpuTile.tcScale.y;
+                 gpuTile.texelShift = { 0, 0 };
+                 gpuTile.texelMask = { UINT_MAX, UINT_MAX };
+-                gpuTile.textureIndex = textureIndex;
++                gpuTile.textureIndex = compactIndex(textureIndex);
+                 gpuTile.flags.alphaIsCvg = false;
+                 gpuTile.flags.highRes = textureReplaced;
+                 gpuTile.flags.fromCopy = false;
+                 gpuTile.flags.rawTMEM = !textureReplaced && callTile.rawTMEM;
+                 gpuTile.flags.hasMipmaps = hasMipmaps;
+                 gpuTile.flags.shiftedByHalf = shiftedByHalf;
++                if (textureMissing && compactTextures && (compactTextureLimit > 1)) {
++                    gpuTile.textureIndex = compactTextureLimit - 1;
++                    gpuTile.flags.rawTMEM = false;
++                }
+             }
+         }
+     }

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SSSV 1.0-beta: fondo morado espacial (antes marrón/naranja). -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android">
+    <gradient
+        android:type="radial"
+        android:gradientRadius="1400dp"
+        android:centerX="0.25"
+        android:centerY="0.5"
+        android:startColor="#3B1A6E"
+        android:centerColor="#1E0B33"
+        android:endColor="#0D0419" />
+</shape>

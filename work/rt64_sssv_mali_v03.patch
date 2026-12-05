@@ -1,0 +1,714 @@
+--- a/src/game/config.cpp
++++ b/src/game/config.cpp
+@@ -57,6 +57,31 @@
+     };
+ 
+     constexpr const char* VsyncOptionId = "sssv_vsync";
++
++    // v0.3 (Mali): preview mode, draw distance and texture quality.
++    constexpr const char* PreviewModeOptionId = "sssv_preview_mode";
++
++    enum class DrawDistanceOption {
++        Near,
++        Far
++    };
++    constexpr const char* DrawDistanceOptionId = "sssv_draw_distance";
++
++    static EnumOptionVector draw_distance_options = {
++        { DrawDistanceOption::Near, "Near", "Cercana" },
++        { DrawDistanceOption::Far, "Far", "Completa" }
++    };
++
++    enum class TextureQualityOption {
++        Original,
++        Smooth
++    };
++    constexpr const char* TextureQualityOptionId = "sssv_texture_quality";
++
++    static EnumOptionVector texture_quality_options = {
++        { TextureQualityOption::Original, "Original", "Original" },
++        { TextureQualityOption::Smooth, "Smooth", "Suave" }
++    };
+ }
+ 
+ void init_config() {
+@@ -105,13 +130,13 @@
+     graphics_config.add_bool_option(
+         MaliSafeModeOptionId,
+         "Modo seguro Mali",
+-        "Compatibilidad para Mali-G68: desactiva lo que este GPU no soporta bien (mezcla dual-source, MSAA y HDR) y fuerza los sprites 2D a su resolución original."
++        "Compatibilidad para Mali-G68: desactiva lo que este GPU no soporta bien (mezcla dual-source, MSAA y HDR), fuerza los sprites 2D a su resolución original y limita la resolución de render a la original (240p, 1x)."
+         "<br />"
+         "<br />"
+-        "Lo de dual-source, MSAA y HDR se aplica al iniciar el juego; el resto, en cuanto cambias la opción."
++        "Lo de dual-source se aplica al iniciar el juego (la caché de shaders se construye una vez); MSAA, HDR y la resolución, en cuanto cambias la opción."
+         "<br />"
+         "<br />"
+-        "Recomendado: activado. Si lo apagas, el juego usa lo que el driver dice soportar, aunque luego lo rechace.",
++        "Recomendado: activado. Si lo apagas, el juego usa lo que el driver dice soportar, aunque luego lo rechace, y la resolución vuelve a la del menú (o a la del preset Equilibrado).",
+ #if defined(__ANDROID__)
+         true
+ #else
+@@ -138,6 +163,46 @@
+         "Sincronización vertical: con VSync la imagen se presenta al ritmo de la pantalla (sin tearing). Sin VSync el juego presenta en cuanto puede si el driver lo permite; si no lo permite, sigue con VSync. Se aplica en cuanto cambias la opción, sin reiniciar.",
+         true
+     );
++    // v0.3 (Mali): preview mode, draw distance and texture quality. The
++    // stock graphics tab already has Resolution, MSAA, Framerate and High
++    // Precision Framebuffer — those are NOT duplicated here.
++    graphics_config.add_bool_option(
++        PreviewModeOptionId,
++        "Modo previa (render simple)",
++        "Render mínimo para que el dibujo se vea sí o sí: resolución original (240p, 1x), filtrado cercano, sin copias de framebuffer, sin MSAA ni HDR, sprites y texturas originales."
++        "<br />"
++        "<br />"
++        "Si la pantalla se queda en negro o no se ve el juego, actívalo: es el mismo render simple que el juego activa solo cuando detecta que el driver salta todos los dibujos. Se aplica en cuanto cambias la opción, sin reiniciar. Apágalo para volver a tus ajustes.",
++        false
++    );
++    graphics_config.add_enum_option(
++        DrawDistanceOptionId,
++        "Distancia de dibujado",
++        "Hasta dónde dibuja el juego los objetos del mundo. «Cercana» usa el LOD y el descarte de lejanía originales del juego (menos objetos lejanos, menos trabajo para el Mali-G68). «Completa» dibuja todo, como hasta ahora."
++        "<br />"
++        "<br />"
++        "Se aplica en cuanto cambias la opción, sin reiniciar. Si con «Cercana» notas que los objetos aparecen de repente al acercarte, cambia a «Completa».",
++        draw_distance_options,
++#if defined(__ANDROID__)
++        DrawDistanceOption::Near
++#else
++        DrawDistanceOption::Far
++#endif
++    );
++    graphics_config.add_enum_option(
++        TextureQualityOptionId,
++        "Calidad de texturas",
++        "«Original» muestrea las texturas como el juego de Nintendo 64 (sin suavizado de tres puntos: más nítido y más barato para el Mali-G68). «Suave» activa el filtrado de tres puntos de RT64."
++        "<br />"
++        "<br />"
++        "Se aplica en cuanto cambias la opción, sin reiniciar.",
++        texture_quality_options,
++#if defined(__ANDROID__)
++        TextureQualityOption::Original
++#else
++        TextureQualityOption::Smooth
++#endif
++    );
+     recompui::config::create_controls_tab();
+     recompui::config::create_sound_tab();
+     recompui::config::create_mods_tab();
+@@ -248,6 +313,68 @@
+     }
+ }
+ 
++bool get_preview_mode_enabled() {
++    try {
++        recomp::config::Config& graphics_config = recompui::config::get_graphics_config();
++        if (!graphics_config.has_option(PreviewModeOptionId)) {
++            return false;
++        }
++
++        return std::get<bool>(graphics_config.get_option_value(PreviewModeOptionId));
++    }
++    catch (const std::exception&) {
++        return false;
++    }
++}
++
++DrawDistance get_draw_distance() {
++    try {
++        recomp::config::Config& graphics_config = recompui::config::get_graphics_config();
++        if (!graphics_config.has_option(DrawDistanceOptionId)) {
++#if defined(__ANDROID__)
++            return DrawDistance::Near;
++#else
++            return DrawDistance::Far;
++#endif
++        }
++
++        return static_cast<DrawDistanceOption>(std::get<uint32_t>(graphics_config.get_option_value(DrawDistanceOptionId))) == DrawDistanceOption::Far
++            ? DrawDistance::Far
++            : DrawDistance::Near;
++    }
++    catch (const std::exception&) {
++#if defined(__ANDROID__)
++        return DrawDistance::Near;
++#else
++        return DrawDistance::Far;
++#endif
++    }
++}
++
++TextureQuality get_texture_quality() {
++    try {
++        recomp::config::Config& graphics_config = recompui::config::get_graphics_config();
++        if (!graphics_config.has_option(TextureQualityOptionId)) {
++#if defined(__ANDROID__)
++            return TextureQuality::Original;
++#else
++            return TextureQuality::Smooth;
++#endif
++        }
++
++        return static_cast<TextureQualityOption>(std::get<uint32_t>(graphics_config.get_option_value(TextureQualityOptionId))) == TextureQualityOption::Smooth
++            ? TextureQuality::Smooth
++            : TextureQuality::Original;
++    }
++    catch (const std::exception&) {
++#if defined(__ANDROID__)
++        return TextureQuality::Original;
++#else
++        return TextureQuality::Smooth;
++#endif
++    }
++}
++
+ void on_init(uint8_t* rdram, recomp_context* ctx) {
+     (void)rdram;
+     (void)ctx;
+--- a/include/sssv_config.h
++++ b/include/sssv_config.h
+@@ -1,6 +1,7 @@
+ #ifndef __SSSV_CONFIG_H__
+ #define __SSSV_CONFIG_H__
+ 
++#include <cstdint>
+ #include <string>
+ 
+ namespace sssv {
+@@ -29,6 +30,36 @@
+     FramebufferCopyMode get_framebuffer_copy_mode();
+ 
+     bool get_vsync_enabled();
++
++    // v0.3 (Mali): "Modo previa (render simple)" — the minimal render path
++    // (resolution 1x, nearest filtering, no framebuffer copies, no MSAA/HDR,
++    // original sprites and textures). Manual switch for the same path the
++    // automatic fallback activates when the driver skips every draw.
++    bool get_preview_mode_enabled();
++
++    // v0.3 (Mali): draw distance — the game's own visibility LOD and
++    // far-away culling (lod_patches.c). Near = the original game's LOD and
++    // far culling (fewer far draws, less GPU work); Far = everything drawn
++    // (the previous behaviour: LOD and far culling disabled).
++    enum class DrawDistance {
++        Near,
++        Far
++    };
++    DrawDistance get_draw_distance();
++
++    // v0.3 (Mali): texture quality — three-point texture filtering on or
++    // off. Original = off (exact N64 sampling, cheapest); Smooth = on.
++    enum class TextureQuality {
++        Original,
++        Smooth
++    };
++    TextureQuality get_texture_quality();
++
++    // v0.3 (Mali): host side of the draw-distance bridge to the game
++    // patches (recomp_get_draw_distance_mode, loaded function 0x8F00000C):
++    // 0 = near, 1 = far. Set by main.cpp from the option at startup and on
++    // every change; the patches read it once per classified object.
++    void set_draw_distance_mode(uint32_t mode);
+ }
+ 
+ #endif
+--- a/src/main/main.cpp
++++ b/src/main/main.cpp
+@@ -75,6 +75,7 @@
+ #endif
+ 
+ #include "hle/rt64_application.h"
++#include "render/rt64_mali_fallback.h"
+ #include "gbi/rt64_gbi_rdp.h"
+ #include "gbi/rt64_gbi_f3dex.h"
+ #include "gbi/rt64_gbi_s2d.h"
+@@ -555,7 +556,8 @@
+ class RT64CompatContext final : public ultramodern::renderer::RendererContext {
+ public:
+     RT64CompatContext(std::unique_ptr<ultramodern::renderer::RendererContext> inner_context, uint8_t* rdram)
+-        : inner(std::move(inner_context)), rdram(rdram), s2dSpriteUpscalingEnabled(sssv::get_2d_sprite_upscaling_enabled()) {
++        : inner(std::move(inner_context)), rdram(rdram) {
++        refresh_sprite_upscaling();
+         apply_sprite_upscaling_config();
+         apply_mali_render_options();
+     }
+@@ -573,13 +575,16 @@
+     }
+ 
+     bool update_config(const ultramodern::renderer::GraphicsConfig& old_config, const ultramodern::renderer::GraphicsConfig& new_config) override {
++        // v0.3: refresh the safe-mode flag before the inner context applies
++        // the menu values, so set_application_user_config (resolution cap)
++        // and the shader cache helpers read the CURRENT option, not the one
++        // from app startup. The shader cache itself is built once, so the
++        // no-dual-source part still needs a restart (the option text says
++        // so); everything else follows live.
++        setenv("SSSV_MALI_SAFE_MODE", sssv::get_mali_safe_mode_enabled() ? "1" : "0", 1);
++
+         bool changed = inner->update_config(old_config, new_config);
+-        const bool updatedSpriteUpscalingEnabled = sssv::get_2d_sprite_upscaling_enabled();
+-        if (updatedSpriteUpscalingEnabled != s2dSpriteUpscalingEnabled) {
+-            s2dSpriteUpscalingEnabled = updatedSpriteUpscalingEnabled;
+-            apply_sprite_upscaling_config();
+-            changed = true;
+-        }
++        changed = refresh_sprite_upscaling() || changed;
+ 
+         // v0.2: the Mali render options live in the same graphics config, so
+         // they arrive here too; apply them after the inner context so the
+@@ -595,6 +600,7 @@
+ 
+     void send_dl(const OSTask* task) override {
+         maybe_apply_unknown_ucode_fallback(task);
++        maybe_apply_mali_fallback();
+         inner->send_dl(task);
+     }
+ 
+@@ -626,6 +632,35 @@
+     // v0.2: last vsync value pushed to the swapchain (plume starts with
+     // vsync on, i.e. FIFO, at swapchain creation).
+     bool maliVsyncEnabled = true;
++    // v0.3: automatic fallback state (RT64::maliFallbackLevel). Once the
++    // renderer reports whole scenes skipped, the minimal render stays
++    // forced until the app restarts — the driver was rejecting every draw,
++    // so un-forcing would only re-trigger. Recover by restarting the app
++    // (with "Modo seguro Mali" on, see the level-2 log line).
++    bool maliFallbackActive = false;
++    bool maliFallbackLevel2Noted = false;
++    // v0.3: last draw-distance mode pushed to the game patches
++    // (0 = near, 1 = far); 0xFFFFFFFF = not pushed yet.
++    uint32_t lastDrawDistanceMode = 0xFFFFFFFFu;
++
++    // v0.3: the minimal render ("Modo previa") is active when the user
++    // turned preview mode on OR the automatic fallback fired.
++    bool minimal_render_active() const {
++        return maliFallbackActive || sssv::get_preview_mode_enabled();
++    }
++
++    // v0.3: recomputes whether hi-res sprites are wanted (safe mode,
++    // preview mode and the automatic fallback all force Original) and
++    // pushes the change. Returns true if anything changed.
++    bool refresh_sprite_upscaling() {
++        const bool wanted = sssv::get_2d_sprite_upscaling_enabled() && !minimal_render_active();
++        if (wanted == s2dSpriteUpscalingEnabled) {
++            return false;
++        }
++        s2dSpriteUpscalingEnabled = wanted;
++        apply_sprite_upscaling_config();
++        return true;
++    }
+ 
+     void apply_sprite_upscaling_config() {
+         auto* rt64_context = dynamic_cast<recompui::renderer::RT64Context*>(inner.get());
+@@ -652,10 +687,16 @@
+     // live (no restart): filtering is read per present, the framebuffer-copy
+     // flag is checked per copy, and vsync recreates the swapchain through
+     // needsResize(). The safe-mode overrides below are the runtime part of
+-    // "Modo seguro Mali"; its startup part (no dual-source, no MSAA, no HDR)
+-    // runs in Application::setup, driven by SSSV_MALI_SAFE_MODE (set in the
+-    // create_render_context callback before the inner context is built).
+-    // Returns true if anything changed.
++    // "Modo seguro Mali"; its startup part (no dual-source, no MSAA, no HDR,
++    // resolution capped at 1x) runs in Application::setup and
++    // set_application_user_config, driven by SSSV_MALI_SAFE_MODE (set in the
++    // create_render_context callback before the inner context is built, and
++    // refreshed in update_config).
++    // v0.3: the minimal render ("Modo previa", manual or automatic
++    // fallback) implies the safe-mode overrides and adds the simplest
++    // present path: nearest filtering, no framebuffer copies, no
++    // three-point texture filtering, original sprites. Returns true if
++    // anything changed.
+     bool apply_mali_render_options() {
+         auto* rt64_context = dynamic_cast<recompui::renderer::RT64Context*>(inner.get());
+         if ((rt64_context == nullptr) || (rt64_context->app == nullptr)) {
+@@ -664,29 +705,54 @@
+ 
+         RT64::Application* app = rt64_context->app.get();
+         bool changed = false;
++        bool resolutionChanged = false;
+         const bool maliSafe = sssv::get_mali_safe_mode_enabled();
++        const bool minimal = minimal_render_active();
++
++        // Draw distance (v0.3): push the option to the game patches through
++        // the loaded function (0x8F00000C). The patches read it once per
++        // classified object, so it applies live, no restart.
++        {
++            const uint32_t mode = (sssv::get_draw_distance() == sssv::DrawDistance::Far) ? 1 : 0;
++            if (mode != lastDrawDistanceMode) {
++                sssv::set_draw_distance_mode(mode);
++                fprintf(stderr, "[SSSV][MALI] distancia de dibujado: %s\n",
++                    (mode != 0) ? "completa (todo dibujado)" : "cercana (LOD y descarte de lejania originales)");
++                lastDrawDistanceMode = mode;
++                changed = true;
++            }
++        }
+ 
+         // Texture filtering (VI present path reads userConfig.filtering).
++        // The minimal render forces Nearest: the simplest present path.
+         RT64::UserConfiguration::Filtering targetFiltering = RT64::UserConfiguration::Filtering::AntiAliasedPixelScaling;
+-        switch (sssv::get_texture_filtering()) {
+-        case sssv::TextureFiltering::Nearest:
++        if (minimal) {
+             targetFiltering = RT64::UserConfiguration::Filtering::Nearest;
+-            break;
+-        case sssv::TextureFiltering::Linear:
+-            targetFiltering = RT64::UserConfiguration::Filtering::Linear;
+-            break;
+-        case sssv::TextureFiltering::PixelScaling:
+-            targetFiltering = RT64::UserConfiguration::Filtering::AntiAliasedPixelScaling;
+-            break;
++        }
++        else {
++            switch (sssv::get_texture_filtering()) {
++            case sssv::TextureFiltering::Nearest:
++                targetFiltering = RT64::UserConfiguration::Filtering::Nearest;
++                break;
++            case sssv::TextureFiltering::Linear:
++                targetFiltering = RT64::UserConfiguration::Filtering::Linear;
++                break;
++            case sssv::TextureFiltering::PixelScaling:
++                targetFiltering = RT64::UserConfiguration::Filtering::AntiAliasedPixelScaling;
++                break;
++            }
+         }
+         if (app->userConfig.filtering != targetFiltering) {
+             app->userConfig.filtering = targetFiltering;
+             changed = true;
+         }
+ 
+-        // Framebuffer copies RDRAM <-> GPU (M5 fallback path).
++        // Framebuffer copies RDRAM <-> GPU (M5 fallback path). The minimal
++        // render disables them: on Mali-G68 the texel-buffer copy path is
++        // the first thing the driver skips, and the game still draws without
++        // it (it only loses copied effects, transitions and HUD).
+         if (app->shaderLibrary != nullptr) {
+-            const bool targetCopies = sssv::get_framebuffer_copy_mode() == sssv::FramebufferCopyMode::Automatic;
++            const bool targetCopies = !minimal && (sssv::get_framebuffer_copy_mode() == sssv::FramebufferCopyMode::Automatic);
+             if (app->shaderLibrary->framebufferCopies != targetCopies) {
+                 app->shaderLibrary->framebufferCopies = targetCopies;
+                 fprintf(stderr, "[SSSV][MALI] framebuffer copies %s\n", targetCopies ? "automatic" : "DISABLED by option");
+@@ -706,11 +772,23 @@
+             }
+         }
+ 
+-        // Safe-mode runtime overrides: no MSAA and no HDR. (The no
+-        // dual-source part cannot be switched live — the shader cache is
+-        // built once at startup — so it needs a restart; the option text
+-        // says so.)
+-        if (maliSafe) {
++        // Texture quality (v0.3): three-point texture filtering. The
++        // minimal render forces it off (exact N64 sampling, cheapest).
++        {
++            const bool targetThreePoint = !minimal && (sssv::get_texture_quality() == sssv::TextureQuality::Smooth);
++            if (app->userConfig.threePointFiltering != targetThreePoint) {
++                app->userConfig.threePointFiltering = targetThreePoint;
++                fprintf(stderr, "[SSSV][MALI] three-point texture filtering %s\n", targetThreePoint ? "on (suave)" : "off (original)");
++                changed = true;
++            }
++        }
++
++        // Safe-mode runtime overrides: no MSAA, no HDR, and no render above
++        // the original 240p. (The no dual-source part cannot be switched
++        // live — the shader cache is built once at startup — so it needs a
++        // restart; the option text says so.) The minimal render implies the
++        // same overrides.
++        if (maliSafe || minimal) {
+             if (app->userConfig.antialiasing != RT64::UserConfiguration::Antialiasing::None) {
+                 app->userConfig.antialiasing = RT64::UserConfiguration::Antialiasing::None;
+                 app->updateUserConfig(false);
+@@ -723,14 +801,44 @@
+                 fprintf(stderr, "[SSSV][MALI] safe mode: HDR forced off (takes full effect after restart)\n");
+                 changed = true;
+             }
++            if ((app->userConfig.resolution != RT64::UserConfiguration::Resolution::Manual) ||
++                (app->userConfig.resolutionMultiplier != 1.0)) {
++                app->userConfig.resolution = RT64::UserConfiguration::Resolution::Manual;
++                app->userConfig.resolutionMultiplier = 1.0;
++                app->userConfig.downsampleMultiplier = 1;
++                fprintf(stderr, "[SSSV][MALI] safe mode: render resolution capped at Original (1x)\n");
++                resolutionChanged = true;
++                changed = true;
++            }
+         }
+ 
+         if (changed && (app->sharedQueueResources != nullptr)) {
+-            app->updateUserConfig(false);
++            app->updateUserConfig(resolutionChanged);
+         }
+         return changed;
+     }
+ 
++    // v0.3 (Mali): automatic fallback. The renderer (RT64::maliFallbackLevel)
++    // raises level 1 when whole scenes keep drawing nothing and level 2
++    // when the minimal render did not help either. Polled once per display
++    // list, on the game thread — the same thread update_config runs on.
++    // Level 1 switches to the minimal render and stays there until the app
++    // restarts; level 2 only logs what to do next (restart with safe mode
++    // on so the shaders are rebuilt without dual-source blending).
++    void maybe_apply_mali_fallback() {
++        const uint32_t level = RT64::maliFallbackLevel();
++        if ((level >= 1) && !maliFallbackActive) {
++            maliFallbackActive = true;
++            fprintf(stderr, "[SSSV][MALI] fallback automatico ACTIVADO: el driver saltaba todos los dibujos; render simple (res 1x, sin MSAA/HDR, sin copias de framebuffer, filtrado cercano). Se mantiene hasta reiniciar la app.\n");
++            refresh_sprite_upscaling();
++            apply_mali_render_options();
++        }
++        if ((level >= 2) && !maliFallbackLevel2Noted) {
++            maliFallbackLevel2Noted = true;
++            fprintf(stderr, "[SSSV][MALI] fallback NIVEL 2: el render simple TAMPOCO dibuja nada. Cierra y vuelve a abrir la app con «Modo seguro Mali» activado para reconstruir los shaders sin mezcla dual-source, y pasa el game.log.\n");
++        }
++    }
++
+     void maybe_apply_unknown_ucode_fallback(const OSTask* task) {
+         if (task == nullptr || task->t.type != M_GFXTASK) {
+             return;
+--- a/src/game/recomp_api.cpp
++++ b/src/game/recomp_api.cpp
+@@ -487,6 +487,32 @@
+     sssv::aspect::export_target_aspect_ratio(rdram, ctx);
+ }
+ 
++namespace sssv {
++// v0.3 (Mali): draw distance for the game patches (lod_patches.c), read
++// through the loaded function below (0x8F00000C). 1 = far/complete —
++// everything drawn, i.e. the previous behaviour (LOD and far-away culling
++// disabled); 0 = near — the original game's LOD and far culling. Defaults
++// to far so a build that never applies the option behaves exactly as
++// before; main.cpp sets it from the "Distancia de dibujado" option at
++// startup and on every change.
++namespace {
++uint32_t g_draw_distance_mode = 1;
++} // namespace
++
++void set_draw_distance_mode(uint32_t mode) {
++    g_draw_distance_mode = (mode == 0) ? 0 : 1;
++}
++
++uint32_t get_draw_distance_mode() {
++    return g_draw_distance_mode;
++}
++} // namespace sssv
++
++extern "C" void recomp_get_draw_distance_mode(uint8_t* rdram, recomp_context* ctx) {
++    (void)rdram;
++    ctx->r2 = static_cast<int32_t>(sssv::get_draw_distance_mode());
++}
++
+ extern "C" void recomp_get_patch_diag_flags(uint8_t* rdram, recomp_context* ctx) {
+     (void)rdram;
+     ctx->r2 = static_cast<int32_t>(get_patch_diag_flags_override());
+--- a/src/main/register_patches.cpp
++++ b/src/main/register_patches.cpp
+@@ -6,6 +6,7 @@
+ #include "librecomp/game.hpp"
+ 
+ extern "C" void recomp_get_target_aspect_ratio(uint8_t* rdram, recomp_context* ctx);
++extern "C" void recomp_get_draw_distance_mode(uint8_t* rdram, recomp_context* ctx);
+ extern "C" void recomp_patch_debug_u32(uint8_t* rdram, recomp_context* ctx);
+ extern "C" void recomp_get_patch_diag_flags(uint8_t* rdram, recomp_context* ctx);
+ 
+@@ -24,6 +25,7 @@
+     { 0x8F000000, recomp_get_target_aspect_ratio },
+     { 0x8F000004, recomp_patch_debug_u32 },
+     { 0x8F000008, recomp_get_patch_diag_flags },
++    { 0x8F00000C, recomp_get_draw_distance_mode },
+ };
+ 
+ void register_loaded_patch_functions() {
+--- a/patches/syms.ld
++++ b/patches/syms.ld
+@@ -3,6 +3,8 @@
+ /* Runtime helper imports used by patch code. */
+ recomp_get_target_aspect_ratio = 0x8F000000;
+ recomp_patch_debug_u32 = 0x8F000004;
++/* v0.3 (Mali): draw-distance mode for lod_patches.c (0 = near, 1 = far). */
++recomp_get_draw_distance_mode = 0x8F00000C;
+ 
+ /* Display-list heads used by dynamic world billboard paths. */
+ D_801D9E7C = 0x801D9E7C;
+--- a/patches/sssv_patch_symbols.h
++++ b/patches/sssv_patch_symbols.h
+@@ -32,6 +32,10 @@
+ extern Overlay2MenuState gOverlayMenuState;
+ extern s32 gIntroTransitionPending;
+ extern f32 recomp_get_target_aspect_ratio(f32 original_aspect);
++/* v0.3 (Mali): draw-distance mode from the host (loaded function
++   0x8F00000C, see syms.ld): 0 = near (original LOD + far culling),
++   1 = far/complete (everything drawn). */
++extern u32 recomp_get_draw_distance_mode(void);
+ extern s16 gHudTimerSeconds;
+ extern s16* gHudCenterText;
+ extern s16 gHudBarBaseY;
+--- a/patches/lod_patches.c
++++ b/patches/lod_patches.c
+@@ -1,12 +1,22 @@
+ #include "sssv_patch_common.h"
+ #include "sssv_render_context.h"
+ 
+-static inline void apply_lod_overrides(s32* arg3) {
++static inline s32 lod_disabled_runtime(void) {
++    // v0.3 (Mali): draw distance is a runtime option now ("Distancia de
++    // dibujado" in the graphics settings), not a compile-time define. The
++    // host answers through the loaded function at 0x8F00000C: 1 = far /
++    // complete (everything drawn — the old SSSV_PATCH_DISABLE_LOD /
++    // SSSV_PATCH_DISABLE_FAR_AWAY_CULL behaviour), 0 = near (the original
++    // game's LOD and far-away culling). One call per classified object is
++    // cheap: the function just returns a host global.
++    return (recomp_get_draw_distance_mode() != 0) ? 1 : 0;
++}
+ 
+-#if SSSV_PATCH_DISABLE_LOD || SSSV_PATCH_DISABLE_FAR_AWAY_CULL
+-    *arg3 = 0;
+-    gLodDetailState = 0;
+-#endif
++static inline void apply_lod_overrides(s32* arg3) {
++    if (lod_disabled_runtime() != 0) {
++        *arg3 = 0;
++        gLodDetailState = 0;
++    }
+ }
+ 
+ RECOMP_PATCH s16 classify_object_visibility_6FA0A0(
+--- a/patches/sssv_patch_types.h
++++ b/patches/sssv_patch_types.h
+@@ -19,6 +19,12 @@
+ 
+ #define SSSV_PATCH_DISABLE_LOD 1
+ #define SSSV_PATCH_DISABLE_FAR_AWAY_CULL 1
++// v0.3 (Mali): the two defines above are superseded at runtime by
++// recomp_get_draw_distance_mode() (lod_patches.c) — the "Distancia de
++// dibujado" option. They stay here as documentation of the old
++// compile-time default (far/complete: everything drawn). The host default
++// for the runtime mode is also far (1), so a build that never applies the
++// option behaves exactly as before.
+ #define SSSV_PATCH_TRANSPARENT_SHIP_GLASS 0
+ #define SSSV_PATCH_DISABLE_PB_UFO_GLASS_OBJECT 0
+ #define SSSV_PATCH_SHIP_WINDOW_XLU_STATE_BARRIER 1
+--- a/lib/rt64/src/render/rt64_framebuffer_renderer.cpp
++++ b/lib/rt64/src/render/rt64_framebuffer_renderer.cpp
+@@ -17,6 +17,7 @@
+ #include "shared/rt64_raster_params.h"
+ 
+ #include "rt64_descriptor_sets.h"
++#include "rt64_mali_fallback.h"
+ #include "rt64_render_worker.h"
+ 
+ // TODO: Move to shared.
+@@ -791,6 +792,13 @@
+             }
+         }
+ 
++        // v0.3 (Mali): automatic fallback. A scene where every draw was
++        // skipped means the driver drew nothing at all; enough of those in
++        // a row raises the fallback level, and the app wrapper switches to
++        // the minimal render path. Scenes with no triangle draws (clears
++        // only) do not count.
++        maliFallbackNoteScene((drawsTotal > 0) && (drawsSkippedNoPipeline == drawsTotal), drawsTotal);
++
+         // Mark targets for resolve.
+         if (fbStorage->colorTarget != nullptr) {
+             fbStorage->colorTarget->markForResolve();
+--- a/lib/RecompFrontend/recompui/src/renderer/rt64_render_context.cpp
++++ b/lib/RecompFrontend/recompui/src/renderer/rt64_render_context.cpp
+@@ -168,6 +168,26 @@
+             break;
+     }
+ 
++#if defined(__ANDROID__)
++    // v0.3 (Mali): "Modo seguro Mali" caps the render resolution at the
++    // original 240p (1x) — the smallest framebuffers, the least fill rate,
++    // and the most-tested VI path on Mali-G68. SSSV_MALI_SAFE_MODE is set by
++    // the launcher glue before the context is built and refreshed by the
++    // SSSV wrapper on every config change, so this cap follows the option
++    // live: turn safe mode off and the menu resolution applies again. The
++    // log line fires only when the cap actually changes the resolution, so
++    // a menu change does not spam game.log.
++    if (const char *safeMode = getenv("SSSV_MALI_SAFE_MODE"); (safeMode != nullptr) && (safeMode[0] != '\0') && (safeMode[0] != '0')) {
++        if ((application->userConfig.resolution != RT64::UserConfiguration::Resolution::Manual) ||
++            (application->userConfig.resolutionMultiplier != 1.0)) {
++            fprintf(stderr, "RT64: safe mode: render resolution capped at Original (1x) for Mali-G68.\n");
++        }
++        application->userConfig.resolution = RT64::UserConfiguration::Resolution::Manual;
++        application->userConfig.resolutionMultiplier = 1.0;
++        application->userConfig.downsampleMultiplier = 1;
++    }
++#endif
++
+     switch (config.hr_option) {
+         default:
+         case ultramodern::renderer::HUDRatioMode::Original:
+--- a/lib/rt64/src/render/rt64_mali_fallback.h
++++ b/lib/rt64/src/render/rt64_mali_fallback.h
+@@ -0,0 +1,73 @@
++
++//
++// RT64 — Mali automatic fallback ("modo previa" automático), v0.3
++//
++// The FramebufferRenderer counts raster scenes where EVERY draw was
++// skipped for lack of a valid pipeline (the driver rejected all of them —
++// the black-screen symptom on Mali-G68). After enough consecutive
++// fully-skipped scenes it raises a level; the app wrapper
++// (RT64CompatContext, main.cpp) polls the level once per display list and
++// switches to the minimal render path (resolution 1x, no MSAA/HDR, no
++// framebuffer copies, nearest filtering, original sprites/textures) and
++// logs the switch to game.log.
++//
++// Level 1 (90 consecutive fully-skipped scenes, roughly a second of
++// black): the minimal render is applied live. Level 2 (600 scenes and
++// still nothing drawn): the minimal render did not help either — the only
++// remaining lever is rebuilding the shaders without dual-source blending,
++// which needs an app restart with "Modo seguro Mali" on; the log says so.
++//
++// Header-only on purpose: no build-system change, one shared instance
++// across the RT64 library and the app wrapper (same .so).
++//
++
++#pragma once
++
++#include <atomic>
++#include <cstdint>
++#include <cstdio>
++
++namespace RT64 {
++    // Scenes per escalation step. A frame submits a handful of scenes, so
++    // 90 scenes is well under a couple of seconds of black screen.
++    constexpr uint32_t MaliFallbackLevel1Scenes = 90;
++    constexpr uint32_t MaliFallbackLevel2Scenes = 600;
++
++    inline std::atomic<uint32_t> g_maliFallbackConsecutiveFullySkipped{ 0 };
++    inline std::atomic<uint32_t> g_maliFallbackLevel{ 0 };
++
++    // Called once per raster scene by FramebufferRenderer::submitRasterScene.
++    // A scene with no triangle draws at all (clears only) is not counted.
++    inline void maliFallbackNoteScene(bool fullySkipped, uint32_t drawsTotal) {
++        if (drawsTotal == 0) {
++            return;
++        }
++
++        if (!fullySkipped) {
++            g_maliFallbackConsecutiveFullySkipped.store(0, std::memory_order_relaxed);
++            return;
++        }
++
++        const uint32_t consecutive = g_maliFallbackConsecutiveFullySkipped.fetch_add(1, std::memory_order_relaxed) + 1;
++        if ((consecutive == MaliFallbackLevel1Scenes) && (g_maliFallbackLevel.load(std::memory_order_relaxed) < 1)) {
++            g_maliFallbackLevel.store(1, std::memory_order_relaxed);
++            fprintf(stderr,
++                "RT64: MALI FALLBACK NIVEL 1: %u escenas seguidas sin ningun dibujo (todos los draws saltados por pipeline invalida). "
++                "Activando render simple (res 1x, sin MSAA/HDR, sin copias de framebuffer, filtrado cercano).\n",
++                consecutive);
++        }
++        else if ((consecutive == MaliFallbackLevel2Scenes) && (g_maliFallbackLevel.load(std::memory_order_relaxed) < 2)) {
++            g_maliFallbackLevel.store(2, std::memory_order_relaxed);
++            fprintf(stderr,
++                "RT64: MALI FALLBACK NIVEL 2: %u escenas seguidas sin ningun dibujo DESPUES del render simple. "
++                "El render simple tampoco dibuja: reinicia la app con «Modo seguro Mali» activado para reconstruir los shaders sin mezcla dual-source.\n",
++                consecutive);
++        }
++    }
++
++    // Current escalation level: 0 = none, 1 = minimal render, 2 = minimal
++    // render did not help either. Polled by the app wrapper.
++    inline uint32_t maliFallbackLevel() {
++        return g_maliFallbackLevel.load(std::memory_order_relaxed);
++    }
++};

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SSSV 1.0 FINAL (v2) — botón menú: tres barras de acoplamiento.
+     Rediseño v2: barras MÁS GRUESAS (3.4 de alto, antes 2.6) y más anchas,
+     con outline oscuro fino. Beta preservada en ../ic_sssv_menu.svg. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
+  <rect x="4" y="4.6" width="16" height="3.4" rx="1.7" fill="#FFFFFF" stroke="#1E0B33" stroke-width="1.6"/>
+  <rect x="7" y="10.3" width="10" height="3.4" rx="1.7" fill="#E879F9" stroke="#1E0B33" stroke-width="1.6"/>
+  <rect x="4" y="16" width="16" height="3.4" rx="1.7" fill="#FFFFFF" stroke="#1E0B33" stroke-width="1.6"/>
+</svg>

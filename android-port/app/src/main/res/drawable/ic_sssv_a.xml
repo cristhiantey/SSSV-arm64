@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SSSV 1.0 FINAL (v2): VectorDrawable original (fuente SVG en android-port/svg-sources/v2/ic_sssv_a_v2.svg; beta en drawable-1.0-beta/). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <path android:pathData="M12,2 C15.2,4.6 16.4,8.2 16.4,11.6 L16.4,14.2 L7.6,14.2 L7.6,11.6 C7.6,8.2 8.8,4.6 12,2 Z" android:fillColor="#FFFFFF" android:strokeColor="#1E0B33" android:strokeWidth="1.6" android:strokeLineJoin="round" />
+    <path android:pathData="M9.5,9.6 a2.5,2.5 0 1,0 5,0 a2.5,2.5 0 1,0 -5,0" android:fillColor="#6D28D9" />
+    <path android:pathData="M7.6,12.6 L4.2,18.8 L7.6,17.6 Z" android:fillColor="#C4B5FD" android:strokeColor="#1E0B33" android:strokeWidth="1.6" android:strokeLineJoin="round" />
+    <path android:pathData="M16.4,12.6 L19.8,18.8 L16.4,17.6 Z" android:fillColor="#C4B5FD" android:strokeColor="#1E0B33" android:strokeWidth="1.6" android:strokeLineJoin="round" />
+    <path android:pathData="M10,15.6 L14,15.6 L13.3,19.6 L12,22 L10.7,19.6 Z" android:fillColor="#E879F9" android:strokeColor="#1E0B33" android:strokeWidth="1.6" android:strokeLineJoin="round" />
+</vector>
