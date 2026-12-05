@@ -1,14 +1,20 @@
-# SSSV arm64 — Space Station Silicon Valley: Recompiled para Android
+# SSSV arm64 — Space Station Silicon Valley: Recompiled for Android
 
-> **Versión v1.3 — pre-lanzamiento (pre-release).**
-> **Creado por [@cristhiantey](https://github.com/cristhiantey) con ayuda de IA (Muse).**
-> **La descompilación / reconstrucción del código fue realizada por @cristhiantey.**
+> **Version v1.3 — pre-release.**
+> **Created by [@cristhiantey](https://github.com/cristhiantey) with AI assistance (Muse).**
+> **The decompilation / code reconstruction was done by @cristhiantey.**
+>
+> **⚠️ The Europe version does NOT work currently.** The USA version works; the Europe ROM stays loading and returns to the menu. This is being fixed.
+>
+> **The APK does NOT include a ROM or game assets.** On first launch, the app asks you to select your own legitimate ROM copy and validates it by hash. Without that ROM, the game does not start.
 
-Port no oficial para Android arm64 (Mali-G68 / Motorola Edge 40 Neo), basado en
+Unofficial port for Android arm64 (Mali-G68 / Motorola Edge 40 Neo), based on
 **SSSV Recompiled** (N64Recomp + RT64 + SDL2). App propia e independiente:
 launcher, ajustes morados, controles táctiles con iconos SVG originales y marca
 de agua «Cristhian Tey».
 
+> **La versión de Europa NO funciona actualmente.** La versión de Estados Unidos sí funciona; con la ROM europea la app se queda cargando y vuelve al menú. Se está corrigiendo.
+>
 > **El APK NO lleva ROM ni assets del juego.** Al arrancar, la app pide
 > seleccionar tu copia legítima del ROM y lo valida por hash. Sin ese ROM,
 > el juego no arranca.
@@ -39,6 +45,9 @@ La descompilación / reconstrucción del código EU fue realizada por
 
 ![Gameplay USA — Eve en el bosque](docs/capturas/gameplay_usa_01.png)
 ![Gameplay USA — Eve en el bosque](docs/capturas/gameplay_usa_02.png)
+![Gameplay USA — captura del usuario](docs/capturas/gameplay_usuario_01.png)
+
+Video de gameplay (USA, v1.2): `docs/capturas/gameplay_usa.mp4` y en la release v1.3.
 
 ## Descargas (release v1.3)
 
