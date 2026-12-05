@@ -1,8 +1,8 @@
 # SSSV arm64 — Space Station Silicon Valley: Recompiled for Android
 
 > **Version v1.3 — pre-release.**
-> **Created by [@cristhiantey](https://github.com/cristhiantey) with AI assistance (Muse).**
-> **The decompilation / code reconstruction was done by @cristhiantey.**
+> **Created by [@cristhiantey](https://github.com/cristhiantey) with the help of artificial intelligence.**
+> **The reverse engineering / decompilation was done by @cristhiantey with the help of artificial intelligence.**
 >
 > **⚠️ The Europe version does NOT work currently.** The USA version works; the Europe ROM stays loading and returns to the menu. This is being fixed.
 >
@@ -13,6 +13,8 @@ Unofficial port for Android arm64 (Mali-G68 / Motorola Edge 40 Neo), based on
 launcher, ajustes morados, controles táctiles con iconos SVG originales y marca
 de agua «Cristhian Tey».
 
+> **Creado por @cristhiantey con la ayuda de la inteligencia artificial. La ingeniería inversa / descompilación la hizo @cristhiantey con la ayuda de la inteligencia artificial.**
+>
 > **La versión de Europa NO funciona actualmente.** La versión de Estados Unidos sí funciona; con la ROM europea la app se queda cargando y vuelve al menú. Se está corrigiendo.
 >
 > **El APK NO lleva ROM ni assets del juego.** Al arrancar, la app pide
