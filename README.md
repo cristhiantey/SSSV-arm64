@@ -1,10 +1,11 @@
 # SSSV arm64 — Space Station Silicon Valley: Recompiled for Android
 
+> **Proyecto de código abierto, sin assets ni ROM del juego.**
 > **Versión v1.9 (build 56) — pre-release.**
 > **Creado por [@cristhiantey](https://github.com/cristhiantey) con la ayuda de la inteligencia artificial.**
 > **La ingeniería inversa / descompilación la hizo @cristhiantey con la ayuda de la inteligencia artificial.**
 >
-> ⚠️ **El APK NO lleva ROM ni assets del juego.** Al arrancar, la app pide seleccionar tu copia legítima del ROM y lo valida. Sin ese ROM, el juego no arranca.
+> ⚠️ **Ni este repositorio ni el APK llevan ROM ni assets del juego.** Al arrancar, la app pide seleccionar tu copia legítima del ROM y lo valida. Sin ese ROM, el juego no arranca.
 
 Port no oficial para Android arm64 de **SSSV Recompiled**, con app propia e independiente: launcher, ajustes, controles táctiles con iconos SVG originales y marca de agua «Cristhian Tey».
 
@@ -78,8 +79,8 @@ Siendo honesto: el driver **no** es el cambio mayor de v1.9. En Mali, PanVK / Pa
 
 ## ⚠️ Sin ROM ni assets
 
-• El APK **no incluye ROM**.
-• El APK **no incluye assets del juego**.
+• Este repositorio **no incluye ROM** ni **assets del juego**.
+• El APK **no incluye ROM** ni **assets del juego**.
 • Debes usar tu copia legítima del ROM; la app lo valida al arrancar.
 
 ## 🖼️ Capturas
@@ -88,9 +89,11 @@ Siendo honesto: el driver **no** es el cambio mayor de v1.9. En Mali, PanVK / Pa
 ![Gameplay USA — Eve en el bosque](docs/capturas/gameplay_usa_02.png)
 ![Gameplay USA — captura del usuario](docs/capturas/gameplay_usuario_01.png)
 
-## 🧑‍💻 Código fuente
+## 🧑‍💻 Proyecto de código abierto
 
-Este repositorio contiene el código propio del port: la app Android (`android-port/`: Java, JNI/host, recursos, iconos SVG), los scripts de compilación (`work/`) y los informes de cada versión.
+Este es un **proyecto de código abierto, sin assets ni ROM del juego**.
+
+Este repositorio contiene solo el código propio del port: la app Android (`android-port/`: Java, JNI/host, recursos, iconos SVG), los scripts de compilación (`work/`) y los informes de cada versión. No contiene assets ni ROM del juego.
 
 Proyectos originales de la comunidad:
 
@@ -101,6 +104,7 @@ Proyectos originales de la comunidad:
 
 | Campo | Valor |
 |---|---|
+| Tipo de proyecto | Código abierto, sin assets ni ROM del juego |
 | Versión actual | SSSV 1.9 (build 56) |
 | Tipo | Pre-release |
 | Motores | OpenGL y Vulkan |
