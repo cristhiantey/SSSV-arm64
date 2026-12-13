@@ -6,6 +6,8 @@
 > **La ingeniería inversa / descompilación la hizo @cristhiantey con la ayuda de la inteligencia artificial.**
 >
 > ⚠️ **Ni este repositorio ni el APK llevan ROM ni assets del juego.** Al arrancar, la app pide seleccionar tu copia legítima del ROM y lo valida. Sin ese ROM, el juego no arranca.
+>
+> ❌ **Europa (EU) ya no funciona: compatibilidad removida. Solo USA.**
 
 Port no oficial para Android arm64 de **SSSV Recompiled**, con app propia e independiente: launcher, ajustes, controles táctiles con iconos SVG originales y marca de agua «Cristhian Tey».
 
@@ -26,6 +28,7 @@ Ahí está `SSSV.apk` y las notas completas con capturas de la interfaz renovada
 | RT64 | Motor pesado presente | **RT64 eliminado: ya no existe en la app** |
 | Driver | Sin driver | **PanVK / PanVK-Tey en Mali** |
 | Optimización y estabilidad | Base v1.3 | Mejoradas |
+| Región | USA + Europa | **Solo USA: EU ya no funciona, compatibilidad removida** |
 | ROM / assets del juego | No incluidos | Siguen sin incluirse |
 
 ### ❌ RT64 eliminado
@@ -68,20 +71,20 @@ Siendo honesto: el driver **no** es el cambio mayor de v1.9. En Mali, PanVK / Pa
 • OpenGL o Vulkan, según el motor que elijas
 • Sin root
 
-## 💿 ROMs aceptadas (copia legítima del usuario, no incluida)
+## 💿 ROM aceptada (copia legítima del usuario, no incluida)
 
-| Versión | Idiomas | Frecuencia |
-|---|---|---|
-| 🇺🇸 USA 1.0 | Inglés | NTSC · 60 FPS |
-| 🇪🇺 Europa | En / Fr / De / Es / It / Nl / Pt | PAL · 50 FPS |
+| Versión | Idiomas | Frecuencia | Estado |
+|---|---|---|---|
+| 🇺🇸 USA 1.0 | Inglés | NTSC · 60 FPS | ✅ Compatible |
+| 🇪🇺 Europa (EU) | — | PAL | ❌ Ya no funciona: compatibilidad removida |
 
-> ⚠️ En v1.3 la versión de Europa no funcionaba y solo se había probado la versión USA.
+> ❌ **EU ya no funciona.** La compatibilidad con Europa fue removida: usa solo la versión USA.
 
 ## ⚠️ Sin ROM ni assets
 
 • Este repositorio **no incluye ROM** ni **assets del juego**.
 • El APK **no incluye ROM** ni **assets del juego**.
-• Debes usar tu copia legítima del ROM; la app lo valida al arrancar.
+• Debes usar tu copia legítima del ROM USA; la app lo valida al arrancar.
 
 ## 🖼️ Capturas
 
@@ -107,6 +110,7 @@ Proyectos originales de la comunidad:
 | Tipo de proyecto | Código abierto, sin assets ni ROM del juego |
 | Versión actual | SSSV 1.9 (build 56) |
 | Tipo | Pre-release |
+| Compatibilidad | Solo USA; EU ya no funciona, compatibilidad removida |
 | Motores | OpenGL y Vulkan |
 | RT64 | Eliminado |
 | Driver en Mali | PanVK / PanVK-Tey |
